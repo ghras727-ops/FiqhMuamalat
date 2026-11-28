@@ -29,8 +29,8 @@ type ReviewItem = PItem & {
   awarded_score: number; q_score?: number;
 };
 type ReviewModal = {
-  studentName: string; examTitle: string; score: number; max_score: number;
-  violation_count?: number; elapsed_seconds?: number | null; items: ReviewItem[];
+  attemptId: string; studentName: string; studentNumber: string | null; examTitle: string; examMode?: string;
+  score: number; max_score: number; violation_count?: number; elapsed_seconds?: number | null; items: ReviewItem[];
 };
 type StudentRow = { id: string; full_name: string; student_no: string | null; is_test?: boolean };
 
@@ -48,6 +48,9 @@ export default function AdminPracticeExamsTab() {
   const [exams, setExams] = useState<PExam[]>([]);
   const [preview, setPreview] = useState<{ title: string; items: PItem[] } | null>(null);
   const [attemptReview, setAttemptReview] = useState<ReviewModal | null>(null);
+  const [editedScores, setEditedScores] = useState<Record<string, string>>({});
+  const [gradeBusy, setGradeBusy] = useState(false);
+  const [gradeMsg, setGradeMsg] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [filter, setFilter] = useState('');
   const [bank, setBank] = useState<BankQ[]>([]);
@@ -58,7 +61,6 @@ export default function AdminPracticeExamsTab() {
   const [msg, setMsg] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // إدارة الطلاب المأذون لهم للاختبار التعويضي
   const [allowModalExam, setAllowModalExam] = useState<PExam | null>(null);
   const [students, setStudents] = useState<StudentRow[]>([]);
   const [allowedIds, setAllowedIds] = useState<string[]>([]);
@@ -130,15 +132,104 @@ export default function AdminPracticeExamsTab() {
     const { data, error } = await sb.rpc('get_practice_review', { p_attempt_id: r.attempt_id });
     if (error) return setMsg(error.message);
     const d = data as { score: number; max_score: number; violation_count?: number; elapsed_seconds?: number | null; items: ReviewItem[] };
+    const items = d.items ?? [];
+    const initScores: Record<string, string> = {};
+    items.forEach((it) => { initScores[it.id] = String(it.awarded_score ?? 0); });
+    setEditedScores(initScores);
+    setGradeMsg('');
     setAttemptReview({
+      attemptId: r.attempt_id,
       studentName: r.student_name ?? '—',
+      studentNumber: r.student_number,
       examTitle: r.exam_title,
+      examMode: r.exam_mode,
       score: d.score,
       max_score: d.max_score,
       violation_count: d.violation_count ?? r.violation_count ?? 0,
       elapsed_seconds: d.elapsed_seconds ?? r.elapsed_seconds ?? null,
-      items: d.items ?? [],
+      items,
     });
+  }
+
+  const liveTotal = useMemo(() => {
+    if (!attemptReview) return 0;
+    const sum = attemptReview.items.reduce((acc, it) => {
+      const raw = editedScores[it.id];
+      const num = raw === '' || raw === undefined ? 0 : Number(raw);
+      return acc + (Number.isFinite(num) ? Math.max(0, num) : 0);
+    }, 0);
+    return Number(sum.toFixed(2));
+  }, [attemptReview, editedScores]);
+
+  const liveMidterm20 = useMemo(() => {
+    return Number(Math.min(20, Math.min(60, liveTotal) / 3).toFixed(1));
+  }, [liveTotal]);
+
+  async function saveGradedAttempt(postToFinal: boolean) {
+    if (!attemptReview) return;
+    if (postToFinal) {
+      const ok = window.confirm(
+        `اعتماد درجة الطالب «${attemptReview.studentName}» وترحيلها إلى النتائج النهائية؟\n\n` +
+        `• الدرجة المرفوعة (النصفي من 60): ${liveTotal}\n` +
+        `• الدرجة المحتسبة للإدارة (من 20): ${liveMidterm20}`
+      );
+      if (!ok) return;
+    }
+    setGradeBusy(true);
+    setGradeMsg('');
+    const payload = attemptReview.items.map((it) => {
+      const val = Number(editedScores[it.id] ?? it.awarded_score ?? 0);
+      return { question_id: it.id, awarded_score: Number.isFinite(val) ? Math.max(0, val) : 0 };
+    });
+    const { data, error } = await sb.rpc('admin_grade_practice_attempt', {
+      p_attempt_id: attemptReview.attemptId,
+      p_scores: payload,
+      p_post_to_final: postToFinal,
+    });
+    setGradeBusy(false);
+    if (error) {
+      setGradeMsg('❌ تعذّر الحفظ: ' + error.message);
+      return;
+    }
+    const res = data as { total_60: number; midterm_raw_60: number; midterm_20: number; posted: boolean };
+    setAttemptReview((prev) => prev ? { ...prev, score: res.total_60 } : prev);
+    setGradeMsg(
+      postToFinal
+        ? `✓ تم حفظ الدرجات وترحيلها إلى النتائج النهائية بنجاح: النصفي ${res.midterm_raw_60}/60 ← المحتسبة ${res.midterm_20}/20`
+        : `✓ تم حفظ الدرجات المعدّلة (${res.total_60} / ${attemptReview.max_score}) بنجاح.`
+    );
+    await loadReport();
+  }
+
+  async function copyEssayPrompt() {
+    if (!attemptReview) return;
+    const essays = attemptReview.items
+      .map((it, idx) => ({ it, num: idx + 1 }))
+      .filter(({ it }) => it.type === 'essay');
+    if (essays.length === 0) {
+      setGradeMsg('لا توجد أسئلة مقالية في هذا الاختبار.');
+      return;
+    }
+    const lines: string[] = [
+      `أنت مصحح أكاديمي لمقرر فقه المعاملات (1). قيّم إجابات الطالب التالية بإنصاف ومرونة، مع مراعاة الفهم الصحيح وقرب المعنى ولو اختلفت الصياغة عن الإجابة النموذجية، واقترح الدرجة المستحقة لكل سؤال مع تعليل موجز.`,
+      `الطالب: ${attemptReview.studentName}${attemptReview.studentNumber ? ` (${attemptReview.studentNumber})` : ''}`,
+      `الاختبار: ${attemptReview.examTitle}`,
+      '',
+    ];
+    essays.forEach(({ it, num }) => {
+      lines.push(`--- السؤال (${num}) [الدرجة العظمى: ${it.q_score ?? 1}] ---`);
+      lines.push(`نص السؤال:\n${it.text}`);
+      lines.push(`إجابة الطالب:\n${it.text_answer?.trim() || '(لم يجب)'}`);
+      if (it.model_answer) lines.push(`الإجابة النموذجية:\n${it.model_answer}`);
+      lines.push('');
+    });
+    lines.push('المطلوب: جدول مختصر يوضح (رقم السؤال | الدرجة المقترحة / العظمى | ملاحظة موجزة) ثم المجموع.');
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setGradeMsg('✓ تم نسخ برومبت تصحيح الأسئلة المقالية إلى الحافظة.');
+    } catch {
+      setGradeMsg('تعذّر النسخ التلقائي للحافظة.');
+    }
   }
 
   useEffect(() => { loadReport(); loadExams(); }, []);
@@ -304,53 +395,104 @@ export default function AdminPracticeExamsTab() {
 
       {attemptReview && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3">
-          <div dir="rtl" className="mx-auto max-w-3xl space-y-3 rounded-2xl bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-              <div>
-                <h3 className="font-bold" style={{ color: BLUE }}>إجابات الطالب: {attemptReview.studentName}</h3>
-                <p className="text-xs text-gray-600">
-                  {attemptReview.examTitle} — الدرجة الآلية: <b style={{ color: GREEN }}>{attemptReview.score} / {attemptReview.max_score}</b>
-                  {' • '}مخالفات الخروج: <b style={{ color: (attemptReview.violation_count ?? 0) > 0 ? RED : GREEN }}>{attemptReview.violation_count ?? 0}</b>
-                  {' • '}الزمن: <b>{fmtDuration(attemptReview.elapsed_seconds)}</b>
-                </p>
+          <div dir="rtl" className="mx-auto max-w-4xl space-y-3 rounded-2xl bg-white p-4">
+            <div className="sticky top-0 z-10 space-y-2 border-b bg-white pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-lg font-bold" style={{ color: BLUE }}>
+                    تصحيح ومراجعة: {attemptReview.studentName}
+                    {attemptReview.studentNumber && <span className="ms-2 font-mono text-xs text-gray-500" dir="ltr">({attemptReview.studentNumber})</span>}
+                  </h3>
+                  <p className="text-xs text-gray-600">
+                    {attemptReview.examTitle}
+                    {' • '}مخالفات الخروج: <b style={{ color: (attemptReview.violation_count ?? 0) > 0 ? RED : GREEN }}>{attemptReview.violation_count ?? 0}</b>
+                    {' • '}الزمن: <b>{fmtDuration(attemptReview.elapsed_seconds)}</b>
+                  </p>
+                </div>
+                <button onClick={() => setAttemptReview(null)} className="rounded-lg border px-3 py-1 text-sm font-semibold" style={{ borderColor: BLUE, color: BLUE }}>إغلاق</button>
               </div>
-              <button onClick={() => setAttemptReview(null)} className="rounded-lg px-3 py-1 text-white" style={{ background: BLUE }}>إغلاق</button>
-            </div>
-            {attemptReview.items.map((it, i) => (
-              <div key={it.id} className="rounded-xl border p-3 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="font-semibold whitespace-pre-wrap text-sm">{i + 1}. {it.text}</p>
-                  <span className="shrink-0 rounded px-2 py-0.5 text-xs font-bold text-white"
-                    style={{ background: it.type === 'essay' ? BLUE : it.is_correct ? GREEN : RED }}>
-                    {it.awarded_score} / {it.q_score ?? 1}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 border">
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <span>المجموع المعتمد: <b className="text-lg" style={{ color: BLUE }}>{liveTotal} / {attemptReview.max_score}</b></span>
+                  <span className="rounded-lg px-2.5 py-1 font-bold text-white" style={{ background: GREEN }}>
+                    المحتسبة للإدارة: {liveMidterm20} / 20
                   </span>
                 </div>
-                {it.type === 'mcq' && it.options.map((o) => {
-                  const isRight = o.id === it.correct_option_id;
-                  const isChosen = o.id === it.chosen_option_id;
-                  return (
-                    <div key={o.id} className="rounded border px-2 py-1 text-xs"
-                      style={isRight ? { borderColor: GREEN, background: '#198B4815' } : isChosen ? { borderColor: RED, background: '#dc262612' } : {}}>
-                      {isRight ? '✓ ' : isChosen ? '✗ ' : ''}{o.text} {isChosen ? <b>(إجابة الطالب)</b> : null}
-                    </div>
-                  );
-                })}
-                {it.type === 'essay' && (
-                  <div className="space-y-1 text-xs">
-                    <div className="rounded bg-blue-50 p-2">
-                      <b style={{ color: BLUE }}>إجابة الطالب:</b>
-                      <p className="mt-1 whitespace-pre-wrap">{it.text_answer?.trim() || '— لم يكتب إجابة —'}</p>
-                    </div>
-                    {it.model_answer && (
-                      <div className="rounded bg-gray-50 p-2">
-                        <b style={{ color: GREEN }}>الإجابة النموذجية:</b>
-                        <p className="mt-1 whitespace-pre-wrap">{it.model_answer}</p>
-                      </div>
-                    )}
-                  </div>
-                )}
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => void copyEssayPrompt()} className="rounded-lg border px-3 py-1.5 text-xs font-bold"
+                    style={{ borderColor: AMBER, color: AMBER }}>
+                    📋 نسخ برومبت التصحيح
+                  </button>
+                  <button disabled={gradeBusy} onClick={() => void saveGradedAttempt(false)} className="rounded-lg border px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+                    style={{ borderColor: BLUE, color: BLUE }}>
+                    {gradeBusy ? '...' : '💾 حفظ التعديلات'}
+                  </button>
+                  <button disabled={gradeBusy} onClick={() => void saveGradedAttempt(true)} className="rounded-lg px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                    style={{ background: GREEN }}>
+                    {gradeBusy ? 'جارٍ الترحيل...' : '🚀 اعتماد وترحيل للنصفي'}
+                  </button>
+                </div>
               </div>
-            ))}
+
+              {gradeMsg && (
+                <p className="rounded-lg p-2 text-xs font-bold"
+                  style={{ background: gradeMsg.startsWith('❌') ? '#fee2e2' : '#e8f5ed', color: gradeMsg.startsWith('❌') ? RED : GREEN }}>
+                  {gradeMsg}
+                </p>
+              )}
+            </div>
+
+            {attemptReview.items.map((it, i) => {
+              const qMax = it.q_score ?? 1;
+              return (
+                <div key={it.id} className="rounded-xl border p-3 space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="flex-1 font-semibold whitespace-pre-wrap text-sm">{i + 1}. {it.text}</p>
+                    <div className="flex shrink-0 items-center gap-1.5 rounded-lg border bg-slate-50 px-2 py-1">
+                      <span className="text-[11px] text-gray-500">الدرجة:</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={qMax}
+                        value={editedScores[it.id] ?? ''}
+                        onChange={(e) => setEditedScores((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                        onWheel={(e) => e.currentTarget.blur()}
+                        className="w-16 rounded border bg-white px-1.5 py-0.5 text-center text-sm font-bold"
+                        style={{ borderColor: BLUE, color: BLUE }}
+                      />
+                      <span className="text-xs font-bold text-gray-600">/ {qMax}</span>
+                      <span className="text-[10px] text-gray-400">(آلي: {it.awarded_score})</span>
+                    </div>
+                  </div>
+                  {it.type === 'mcq' && it.options.map((o) => {
+                    const isRight = o.id === it.correct_option_id;
+                    const isChosen = o.id === it.chosen_option_id;
+                    return (
+                      <div key={o.id} className="rounded border px-2 py-1 text-xs"
+                        style={isRight ? { borderColor: GREEN, background: '#198B4815' } : isChosen ? { borderColor: RED, background: '#dc262612' } : {}}>
+                        {isRight ? '✓ ' : isChosen ? '✗ ' : ''}{o.text} {isChosen ? <b>(إجابة الطالب)</b> : null}
+                      </div>
+                    );
+                  })}
+                  {it.type === 'essay' && (
+                    <div className="space-y-1 text-xs">
+                      <div className="rounded bg-blue-50 p-2">
+                        <b style={{ color: BLUE }}>إجابة الطالب:</b>
+                        <p className="mt-1 whitespace-pre-wrap">{it.text_answer?.trim() || '— لم يكتب إجابة —'}</p>
+                      </div>
+                      {it.model_answer && (
+                        <div className="rounded bg-gray-50 p-2">
+                          <b style={{ color: GREEN }}>الإجابة النموذجية:</b>
+                          <p className="mt-1 whitespace-pre-wrap">{it.model_answer}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -388,7 +530,7 @@ export default function AdminPracticeExamsTab() {
                     <td className="p-2 text-xs">{new Date(r.created_at).toLocaleString('ar-EG')}</td>
                     <td className="p-2">
                       <button onClick={() => void openAttemptAnswers(r)} className="rounded border px-2 py-1 text-xs font-semibold"
-                        style={{ borderColor: BLUE, color: BLUE }}>عرض الإجابات</button>
+                        style={{ borderColor: BLUE, color: BLUE }}>عرض وتصحيح</button>
                     </td>
                   </tr>
                 ))}
