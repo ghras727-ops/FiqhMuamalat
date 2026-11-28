@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../../lib/supabase'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '../../lib/supabase';
 
-const sb = supabase!
+const sb = supabase!;
 
 const BLUE = '#0B6CB3';
 const GREEN = '#198B48';
@@ -16,12 +16,14 @@ type Item = Q & {
   awarded_score: number; correct_option_id: string | null; correct_tf: boolean | null; model_answer: string | null;
 };
 type Review = { score: number; max_score: number; attempt_no: number; items: Item[] };
-type Exam = { id: string; title: string; description: string | null; max_score: number };
+type Exam = {
+  id: string; title: string; description: string | null; max_score: number;
+  exam_mode?: 'practice' | 'makeup'; duration_minutes?: number; max_violations?: number;
+};
 type Ans = { option_id?: string; text_answer?: string };
 type Answers = Record<string, Ans>;
 type CurAttempt = { id: string; score: number };
 
-/* ---------- أدوات تقدير تغطية الإجابة المقالية (تقريبي) ---------- */
 const norm = (s: string) =>
   s.replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
     .replace(/[^\u0621-\u064Aa-zA-Z0-9\s]/g, ' ').toLowerCase();
@@ -49,7 +51,14 @@ function covered(line: string, answer: string) {
 const hintOf = (l: string) => l.split(/\s+/).slice(0, 3).join(' ') + ' …';
 const isAnswered = (q: Q, a?: Ans) => (q.type === 'mcq' ? !!a?.option_id : !!a?.text_answer?.trim());
 
-function progressMsg(done: number, total: number) {
+function fmtClock(secs: number) {
+  const m = Math.floor(Math.max(0, secs) / 60);
+  const s = Math.max(0, secs) % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function progressMsg(done: number, total: number, isMakeup: boolean) {
+  if (isMakeup) return '🔒 وضع الاختبار التعويضي المغلق — أجب بدقة قبل انتهاء الوقت';
   const p = total ? (done / total) * 100 : 0;
   if (done === 0) return 'ابدأ بثقة 🌱 لا درجات رسمية هنا، الهدف أن تتعلم';
   if (p >= 100) return 'أنجزت جميع الأسئلة 🎉 راجع إجاباتك ثم سلّم';
@@ -66,7 +75,6 @@ function resultMsg(p: number) {
   return { icon: '🌱', t: 'لا بأس! الاختبار وُضع لتتعلم منه', s: 'ابدأ بقراءة المراجع المذكورة ثم أعد المحاولة، فكل محاولة تقرّبك.' };
 }
 
-/* ---------- مراجعة السؤال المقالي مع المساعدة المتدرجة ---------- */
 function EssayReview({ item, level }: { item: Item; level: number }) {
   const model = item.model_answer ?? '';
   const els = useMemo(() => elements(model), [model]);
@@ -136,7 +144,7 @@ function EssayReview({ item, level }: { item: Item; level: number }) {
 }
 
 export default function PracticeExamsTab() {
-  const [phase, setPhase] = useState<'list' | 'taking' | 'report'>('list');
+  const [phase, setPhase] = useState<'list' | 'taking' | 'report' | 'submitted_makeup'>('list');
   const [exams, setExams] = useState<Exam[]>([]);
   const [current, setCurrent] = useState<Record<string, CurAttempt>>({});
   const [active, setActive] = useState<Exam | null>(null);
@@ -151,7 +159,17 @@ export default function PracticeExamsTab() {
   const [ringPct, setRingPct] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // وضع الاختبار التعويضي المغلق
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [violations, setViolations] = useState(0);
+  const [violationBanner, setViolationBanner] = useState('');
   const startedAt = useRef(0);
+  const answersRef = useRef<Answers>({});
+  const violationsRef = useRef(0);
+  const submittingRef = useRef(false);
+
+  useEffect(() => { answersRef.current = answers; }, [answers]);
 
   async function loadList() {
     const { data: ex } = await sb.from('practice_exams').select('*').eq('is_published', true)
@@ -170,40 +188,121 @@ export default function PracticeExamsTab() {
     try { localStorage.setItem(draftKey(active.id), JSON.stringify(answers)); } catch { /* ignore */ }
   }, [answers, phase, active]);
 
-  async function start(exam: Exam) {
-    setBusy(true); setError('');
-    const { data, error: e } = await sb.rpc('get_practice_exam_questions', { p_exam_id: exam.id });
-    setBusy(false);
-    if (e) return setError(e.message);
-    let saved: Answers = {};
-    try { saved = JSON.parse(localStorage.getItem(draftKey(exam.id)) ?? '{}') as Answers; } catch { saved = {}; }
-    setActive(exam); setQuestions((data as Q[]) ?? []); setAnswers(saved); setIdx(0);
-    setHintOpen({}); setReview(null); setPhase('taking'); startedAt.current = Date.now();
-  }
-  async function showReport(attemptId: string, exam: Exam, secs: number | null) {
+  const showReport = useCallback(async (attemptId: string, exam: Exam, secs: number | null) => {
     setBusy(true); setError('');
     const { data, error: e } = await sb.rpc('get_practice_review', { p_attempt_id: attemptId });
     setBusy(false);
     if (e) return setError(e.message);
     setActive(exam); setReview(data as Review); setElapsed(secs); setFilter('all'); setPhase('report');
-  }
-  async function open(exam: Exam) {
-    const cur = current[exam.id];
-    if (cur) await showReport(cur.id, exam, null); else await start(exam);
-  }
-  async function doSubmit() {
-    if (!active) return;
+  }, []);
+
+  const doSubmit = useCallback(async () => {
+    if (!active || submittingRef.current) return;
+    submittingRef.current = true;
     setConfirmOpen(false); setBusy(true); setError('');
-    const payload = Object.entries(answers).map(([question_id, v]) => ({ question_id, ...v }));
-    const { data, error: e } = await sb.rpc('submit_practice_attempt', { p_exam_id: active.id, p_answers: payload });
-    if (e) { setBusy(false); return setError(e.message); }
+    const payload = Object.entries(answersRef.current).map(([question_id, v]) => ({ question_id, ...v }));
+    const secs = Math.max(1, Math.round((Date.now() - startedAt.current) / 1000));
+    const { data, error: e } = await sb.rpc('submit_practice_attempt', {
+      p_exam_id: active.id,
+      p_answers: payload,
+      p_violation_count: violationsRef.current,
+      p_elapsed_seconds: secs,
+    });
+    if (document.fullscreenElement) {
+      try { await document.exitFullscreen(); } catch { /* ignore */ }
+    }
+    if (e) {
+      submittingRef.current = false;
+      setBusy(false);
+      return setError(e.message);
+    }
     try { localStorage.removeItem(draftKey(active.id)); } catch { /* ignore */ }
-    const secs = Math.round((Date.now() - startedAt.current) / 1000);
+    if (active.exam_mode === 'makeup') {
+      setElapsed(secs);
+      setPhase('submitted_makeup');
+      setBusy(false);
+      submittingRef.current = false;
+      loadList();
+      return;
+    }
     await showReport(data as string, active, secs);
     setBusy(false);
+    submittingRef.current = false;
+  }, [active, showReport]);
+
+  // مؤقّت الاختبار التعويضي
+  useEffect(() => {
+    if (phase !== 'taking' || active?.exam_mode !== 'makeup' || secondsLeft === null) return;
+    if (secondsLeft <= 0) {
+      void doSubmit();
+      return;
+    }
+    const t = setTimeout(() => setSecondsLeft((s) => (s !== null ? s - 1 : null)), 1000);
+    return () => clearTimeout(t);
+  }, [phase, active, secondsLeft, doSubmit]);
+
+  // رصد مغادرة التبويب أو الخروج من ملء الشاشة في الوضع التعويضي
+  useEffect(() => {
+    if (phase !== 'taking' || active?.exam_mode !== 'makeup') return;
+    const maxV = active.max_violations ?? 3;
+    const recordViolation = (reason: string) => {
+      if (submittingRef.current) return;
+      const next = violationsRef.current + 1;
+      violationsRef.current = next;
+      setViolations(next);
+      setViolationBanner(`⚠️ تنبيه مخالفة (${next}${maxV > 0 ? ` / ${maxV}` : ''}): ${reason}`);
+      if (maxV > 0 && next >= maxV) {
+        void doSubmit();
+      }
+    };
+    const onVis = () => { if (document.hidden) recordViolation('تم رصد مغادرة صفحة الاختبار.'); };
+    const onFs = () => { if (!document.fullscreenElement) recordViolation('تم الخروج من وضع ملء الشاشة.'); };
+    document.addEventListener('visibilitychange', onVis);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('fullscreenchange', onFs);
+    };
+  }, [phase, active, doSubmit]);
+
+  async function start(exam: Exam) {
+    const isMakeup = exam.exam_mode === 'makeup';
+    if (isMakeup) {
+      const ok = window.confirm(
+        `سيبدأ الاختبار التعويضي الآن في وضع الشاشة المغلقة:\n• المدة: ${exam.duration_minutes ?? 90} دقيقة\n• محاولة واحدة فقط\n• يُمنع النسخ أو مغادرة صفحة الاختبار\n\nهل أنت مستعد للبدء؟`
+      );
+      if (!ok) return;
+      try { await document.documentElement.requestFullscreen(); } catch { /* ignore */ }
+    }
+    setBusy(true); setError('');
+    const { data, error: e } = await sb.rpc('get_practice_exam_questions', { p_exam_id: exam.id });
+    setBusy(false);
+    if (e) return setError(e.message);
+    let saved: Answers = {};
+    if (!isMakeup) {
+      try { saved = JSON.parse(localStorage.getItem(draftKey(exam.id)) ?? '{}') as Answers; } catch { saved = {}; }
+    }
+    violationsRef.current = 0;
+    submittingRef.current = false;
+    setViolations(0);
+    setViolationBanner('');
+    setSecondsLeft(isMakeup ? (exam.duration_minutes ?? 90) * 60 : null);
+    setActive(exam); setQuestions((data as Q[]) ?? []); setAnswers(saved); setIdx(0);
+    setHintOpen({}); setReview(null); setPhase('taking'); startedAt.current = Date.now();
   }
+
+  async function open(exam: Exam) {
+    const cur = current[exam.id];
+    if (exam.exam_mode === 'makeup') {
+      if (cur) return;
+      await start(exam);
+      return;
+    }
+    if (cur) await showReport(cur.id, exam, null); else await start(exam);
+  }
+
   async function retake() {
-    if (!active) return;
+    if (!active || active.exam_mode === 'makeup') return;
     if (!window.confirm('ستبدأ محاولة جديدة وتختفي نتيجتك الحالية من شاشتك. هل أنت متأكد؟')) return;
     setBusy(true);
     await sb.rpc('retake_practice_exam', { p_exam_id: active.id });
@@ -211,7 +310,7 @@ export default function PracticeExamsTab() {
     setBusy(false);
     await start(active);
   }
-  function back() { setPhase('list'); setActive(null); setReview(null); loadList(); }
+  function back() { setPhase('list'); setActive(null); setReview(null); setSecondsLeft(null); loadList(); }
 
   const setOpt = (qid: string, oid: string) => setAnswers((a) => ({ ...a, [qid]: { option_id: oid } }));
   const setTxt = (qid: string, t: string) => setAnswers((a) => ({ ...a, [qid]: { text_answer: t } }));
@@ -255,28 +354,46 @@ export default function PracticeExamsTab() {
       <div dir="rtl" className={shell}>
         <div className="rounded-2xl p-5 text-white" style={{ background: `linear-gradient(135deg, ${BLUE}, ${GREEN})` }}>
           <h2 className="text-2xl font-bold">🎯 الاختبارات التدريبية</h2>
-          <p className="mt-1 text-sm opacity-90">تدرّب بحرية على أسئلة الاختبارات السابقة. لا تدخل في تقييمك الرسمي ولا في «درجاتي»، وهدفها أن تتعلم وتتقن.</p>
+          <p className="mt-1 text-sm opacity-90">تدرّب بحرية على أسئلة الاختبارات السابقة، كما تظهر هنا الاختبارات التعويضية الخاصة بالطلاب المأذون لهم.</p>
         </div>
         {error && <p className="rounded bg-red-50 p-2 text-red-700">{error}</p>}
-        {exams.length === 0 && <p className="rounded-xl border bg-white p-6 text-center text-gray-500">لا توجد اختبارات تدريبية متاحة الآن.</p>}
+        {exams.length === 0 && <p className="rounded-xl border bg-white p-6 text-center text-gray-500">لا توجد اختبارات متاحة الآن.</p>}
         {exams.map((e) => {
+          const isMakeup = e.exam_mode === 'makeup';
           const cur = current[e.id];
           const p = cur && e.max_score > 0 ? Math.round((cur.score / e.max_score) * 100) : null;
           return (
-            <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm">
+            <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm"
+              style={isMakeup ? { borderColor: AMBER, borderWidth: '2px' } : {}}>
               <div className="min-w-0 flex-1">
-                <h3 className="font-bold" style={{ color: BLUE }}>{e.title}</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold" style={{ color: BLUE }}>{e.title}</h3>
+                  {isMakeup && (
+                    <span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: AMBER }}>
+                      🔒 اختبار تعويضي • {e.duration_minutes ?? 90} دقيقة • محاولة واحدة
+                    </span>
+                  )}
+                </div>
                 {e.description && <p className="mt-1 text-sm text-gray-600">{e.description}</p>}
-                {cur && p !== null && (
+                {!isMakeup && cur && p !== null && (
                   <span className="mt-2 inline-block rounded-full px-3 py-0.5 text-xs font-bold text-white" style={{ background: p >= 60 ? GREEN : AMBER }}>
                     آخر نتيجة: {cur.score} / {e.max_score} ({p}%)
                   </span>
                 )}
+                {isMakeup && cur && (
+                  <span className="mt-2 inline-block rounded-full px-3 py-0.5 text-xs font-bold text-white" style={{ background: GREEN }}>
+                    ✓ تم تسليم الاختبار التعويضي بنجاح
+                  </span>
+                )}
               </div>
-              <button disabled={busy} onClick={() => open(e)} className="rounded-xl px-5 py-2 font-bold text-white disabled:opacity-60"
-                style={{ background: cur ? GREEN : BLUE }}>
-                {cur ? 'استعراض نتيجتي' : 'ابدأ الاختبار ←'}
-              </button>
+              {isMakeup && cur ? (
+                <span className="rounded-xl bg-gray-100 px-4 py-2 text-sm font-bold text-gray-600">مكتمل ✓</span>
+              ) : (
+                <button disabled={busy} onClick={() => open(e)} className="rounded-xl px-5 py-2 font-bold text-white disabled:opacity-60"
+                  style={{ background: isMakeup ? AMBER : cur ? GREEN : BLUE }}>
+                  {isMakeup ? 'بدء الاختبار التعويضي 🔒' : cur ? 'استعراض نتيجتي' : 'ابدأ الاختبار ←'}
+                </button>
+              )}
             </div>
           );
         })}
@@ -284,30 +401,76 @@ export default function PracticeExamsTab() {
     );
   }
 
-  /* ================= الاختبار ================= */
-  if (phase === 'taking' && active) {
-    const q = questions[idx];
-    const donePct = questions.length ? Math.round((answeredCount / questions.length) * 100) : 0;
+  /* ================= تأكيد تسليم التعويضي ================= */
+  if (phase === 'submitted_makeup' && active) {
     return (
       <div dir="rtl" className={shell}>
+        <div className="rounded-3xl border-2 bg-white p-8 text-center shadow-lg space-y-4" style={{ borderColor: GREEN }}>
+          <p className="text-5xl">✅</p>
+          <h2 className="text-2xl font-bold" style={{ color: GREEN }}>تم تسليم الاختبار التعويضي بنجاح</h2>
+          <p className="text-gray-700">{active.title}</p>
+          <p className="text-sm text-gray-600">
+            تم حفظ إجاباتك بالكامل لدى مدرس المقرر للمراجعة ورصد الدرجة النهائية.
+            {elapsed !== null ? ` (الزمن المستغرق: ${Math.floor(elapsed / 60)} د ${elapsed % 60} ث)` : ''}
+          </p>
+          <button onClick={back} className="rounded-xl px-6 py-2.5 font-bold text-white" style={{ background: BLUE }}>
+            العودة إلى القائمة
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  /* ================= الاختبار ================= */
+  if (phase === 'taking' && active) {
+    const isMakeup = active.exam_mode === 'makeup';
+    const q = questions[idx];
+    const donePct = questions.length ? Math.round((answeredCount / questions.length) * 100) : 0;
+    const content = (
+      <div dir="rtl" className={shell + (isMakeup ? ' select-none' : '')}
+        onCopy={isMakeup ? (e) => e.preventDefault() : undefined}
+        onCut={isMakeup ? (e) => e.preventDefault() : undefined}
+        onContextMenu={isMakeup ? (e) => e.preventDefault() : undefined}>
         <div className="sticky top-0 z-10 space-y-2 rounded-2xl border bg-white p-3 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <button onClick={back} className="text-sm underline" style={{ color: BLUE }}>← خروج (تُحفظ إجاباتك)</button>
-            <span className="text-sm font-bold" style={{ color: GREEN }}>{answeredCount} / {questions.length} ({donePct}%)</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {isMakeup ? (
+              <span className="rounded-lg px-3 py-1 text-sm font-extrabold text-white"
+                style={{ background: (secondsLeft ?? 0) <= 300 ? RED : BLUE }}>
+                ⏱ المتبقي: {fmtClock(secondsLeft ?? 0)}
+              </span>
+            ) : (
+              <button onClick={back} className="text-sm underline" style={{ color: BLUE }}>← خروج (تُحفظ إجاباتك)</button>
+            )}
+            <div className="flex items-center gap-3">
+              {isMakeup && (
+                <span className="rounded-lg px-2.5 py-1 text-xs font-bold"
+                  style={{ background: violations > 0 ? '#fee2e2' : '#f3f4f6', color: violations > 0 ? RED : '#374151' }}>
+                  مخالفات الخروج: {violations} / {active.max_violations ?? 3}
+                </span>
+              )}
+              <span className="text-sm font-bold" style={{ color: GREEN }}>{answeredCount} / {questions.length} ({donePct}%)</span>
+            </div>
           </div>
           <div className="h-3 overflow-hidden rounded-full bg-gray-200">
             <div className="h-full rounded-full transition-all duration-500" style={{ width: donePct + '%', background: `linear-gradient(90deg, ${BLUE}, ${GREEN})` }} />
           </div>
-          <p className="text-center text-sm font-semibold" style={{ color: BLUE }}>{progressMsg(answeredCount, questions.length)}</p>
+          <p className="text-center text-sm font-semibold" style={{ color: isMakeup ? AMBER : BLUE }}>
+            {progressMsg(answeredCount, questions.length, isMakeup)}
+          </p>
         </div>
 
+        {violationBanner && (
+          <div className="rounded-xl border-2 border-red-500 bg-red-50 p-3 text-sm font-bold text-red-700">
+            {violationBanner}
+          </div>
+        )}
         {error && <p className="rounded bg-red-50 p-2 text-red-700">{error}</p>}
 
         {q && (
           <div className="space-y-4 rounded-2xl border bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
               <span className="rounded-full px-3 py-1 text-sm font-bold text-white" style={{ background: BLUE }}>السؤال {idx + 1} من {questions.length}</span>
-              <span className="text-xs text-gray-500">{q.type === 'essay' ? 'مقالي (للتدرب)' : q.type === 'tf' ? 'صح / خطأ' : 'اختيار من متعدد'}</span>
+              <span className="text-xs text-gray-500">{q.type === 'essay' ? (isMakeup ? 'مقالي تحليلي' : 'مقالي (للتدرب)') : q.type === 'tf' ? 'صح / خطأ' : 'اختيار من متعدد'}</span>
             </div>
             <p className="whitespace-pre-wrap text-lg font-semibold leading-8">{q.text}</p>
 
@@ -342,17 +505,17 @@ export default function PracticeExamsTab() {
 
             {q.type === 'essay' && (
               <div className="space-y-2">
-                <textarea rows={7} className="w-full rounded-xl border-2 p-3 focus:outline-none" style={{ borderColor: '#e5e7eb' }}
-                  placeholder="اكتب إجابتك بأسلوبك... سنساعدك بعد التسليم في معرفة ما غطّيته وما فاتك."
+                <textarea rows={7} className="w-full rounded-xl border-2 p-3 focus:outline-none select-text" style={{ borderColor: '#e5e7eb' }}
+                  placeholder={isMakeup ? 'اكتب إجابتك بوضوح ومنهجية...' : 'اكتب إجابتك بأسلوبك... سنساعدك بعد التسليم في معرفة ما غطّيته وما فاتك.'}
                   value={answers[q.id]?.text_answer ?? ''} onChange={(e) => setTxt(q.id, e.target.value)} />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-gray-500">{(answers[q.id]?.text_answer ?? '').trim().split(/\s+/).filter(Boolean).length} كلمة</span>
-                  {(q.hints?.length ?? 0) > 0 && (
+                  {!isMakeup && (q.hints?.length ?? 0) > 0 && (
                     <button onClick={() => setHintOpen((h) => ({ ...h, [q.id]: !h[q.id] }))} className="rounded-lg border px-3 py-1 text-sm font-bold"
                       style={{ borderColor: AMBER, color: AMBER }}>💡 {hintOpen[q.id] ? 'إخفاء التلميح' : 'أعطني تلميحاً'}</button>
                   )}
                 </div>
-                {hintOpen[q.id] && (
+                {!isMakeup && hintOpen[q.id] && (
                   <div className="rounded-xl p-3 text-sm" style={{ background: '#fef3c7', color: '#78350f' }}>
                     <p className="mb-1 font-bold">إجابتك الكاملة تتضمن {q.hints?.length} عناصر، تبدأ بـ:</p>
                     <ol className="list-decimal space-y-0.5 pr-5">{q.hints?.map((h, i) => <li key={i}>{h} …</li>)}</ol>
@@ -387,11 +550,12 @@ export default function PracticeExamsTab() {
         </div>
 
         {confirmOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4">
             <div dir="rtl" className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
               <h3 className="text-xl font-bold" style={{ color: BLUE }}>هل أنت متأكد من التسليم؟</h3>
               <p>أجبت عن <b style={{ color: GREEN }}>{answeredCount}</b> من أصل <b>{questions.length}</b> سؤالاً
                 {unanswered.length > 0 ? <>، وتركت <b style={{ color: RED }}>{unanswered.length}</b> بلا إجابة.</> : <>. أحسنت، أجبت عن الجميع! 🎉</>}</p>
+              {isMakeup && <p className="text-xs font-bold text-amber-800">ملاحظة: لا يمكن تعديل الإجابات أو إعادة الاختبار التعويضي بعد التسليم.</p>}
               {unanswered.length > 0 && (
                 <div>
                   <p className="mb-1 text-sm text-gray-600">اضغط رقم السؤال للعودة إليه:</p>
@@ -404,16 +568,21 @@ export default function PracticeExamsTab() {
               )}
               <div className="flex gap-2 pt-1">
                 <button onClick={() => setConfirmOpen(false)} className="flex-1 rounded-xl border py-2 font-bold" style={{ borderColor: BLUE, color: BLUE }}>العودة للمراجعة</button>
-                <button onClick={doSubmit} className="flex-1 rounded-xl py-2 font-bold text-white" style={{ background: GREEN }}>نعم، سلّم الآن</button>
+                <button onClick={() => void doSubmit()} className="flex-1 rounded-xl py-2 font-bold text-white" style={{ background: GREEN }}>نعم، سلّم الآن</button>
               </div>
             </div>
           </div>
         )}
       </div>
     );
+
+    if (isMakeup) {
+      return <div className="fixed inset-0 z-[100] overflow-y-auto bg-slate-50 p-4">{content}</div>;
+    }
+    return content;
   }
 
-  /* ================= التقرير ================= */
+  /* ================= التقرير (للاختبار التدريبي فقط) ================= */
   if (phase === 'report' && active && review && stats) {
     const m = resultMsg(pct);
     const level = Math.min(review.attempt_no, 3);

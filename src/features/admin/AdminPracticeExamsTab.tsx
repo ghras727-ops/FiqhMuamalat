@@ -1,53 +1,119 @@
 import { useEffect, useMemo, useState } from 'react';
-import { supabase } from '../../lib/supabase'
+import { supabase } from '../../lib/supabase';
 
-const sb = supabase!
+const sb = supabase!;
 
 const BLUE = '#0B6CB3';
 const GREEN = '#198B48';
+const AMBER = '#b45309';
+const RED = '#dc2626';
 
 type Row = {
-  attempt_id: string; exam_title: string; student_name: string | null; student_number: string | null;
-  attempt_no: number; attempts_total: number; score: number; max_score: number; created_at: string;
+  attempt_id: string; exam_title: string; exam_mode?: string; student_name: string | null; student_number: string | null;
+  attempt_no: number; attempts_total: number; score: number; max_score: number;
+  violation_count?: number; elapsed_seconds?: number | null; created_at: string;
 };
 type BankQ = { id: string; q_text: string; q_type: string; q_score: number };
 type PExam = {
   id: string; title: string; description: string | null; max_score: number; is_published: boolean;
+  exam_mode?: 'practice' | 'makeup'; duration_minutes?: number; max_violations?: number;
   practice_exam_questions: { count: number }[];
+  practice_exam_allowed_students?: { count: number }[];
 };
 type PItem = {
   id: string; text: string; type: 'mcq' | 'tf' | 'essay'; options: { id: string; text: string }[];
   correct_option_id: string | null; correct_tf: boolean | null; model_answer: string | null;
 };
+type ReviewItem = PItem & {
+  chosen_option_id: string | null; text_answer: string | null; is_correct: boolean | null;
+  awarded_score: number; q_score?: number;
+};
+type ReviewModal = {
+  studentName: string; examTitle: string; score: number; max_score: number;
+  violation_count?: number; elapsed_seconds?: number | null; items: ReviewItem[];
+};
+type StudentRow = { id: string; full_name: string; student_no: string | null; is_test?: boolean };
+
 const TYPE_LABEL: Record<string, string> = { mcq: 'اختيار', tf: 'صح/خطأ', essay: 'مقالي' };
+
+function fmtDuration(secs?: number | null) {
+  if (secs == null) return '—';
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m} د ${s} ث`;
+}
 
 export default function AdminPracticeExamsTab() {
   const [view, setView] = useState<'exams' | 'report' | 'new'>('exams');
   const [exams, setExams] = useState<PExam[]>([]);
   const [preview, setPreview] = useState<{ title: string; items: PItem[] } | null>(null);
+  const [attemptReview, setAttemptReview] = useState<ReviewModal | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [filter, setFilter] = useState('');
   const [bank, setBank] = useState<BankQ[]>([]);
-  const [picked, setPicked] = useState<string[]>([]); // الترتيب = ترتيب الاختيار
+  const [picked, setPicked] = useState<string[]>([]);
   const [title, setTitle] = useState('');
   const [desc, setDesc] = useState('');
   const [search, setSearch] = useState('');
   const [msg, setMsg] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // إدارة الطلاب المأذون لهم للاختبار التعويضي
+  const [allowModalExam, setAllowModalExam] = useState<PExam | null>(null);
+  const [students, setStudents] = useState<StudentRow[]>([]);
+  const [allowedIds, setAllowedIds] = useState<string[]>([]);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [allowBusy, setAllowBusy] = useState(false);
+
   async function loadReport() {
     const { data } = await sb.rpc('practice_attempts_report');
     setRows((data as Row[]) ?? []);
   }
   async function loadExams() {
-    const { data } = await sb.from('practice_exams').select('*, practice_exam_questions(count)')
+    const { data } = await sb
+      .from('practice_exams')
+      .select('*, practice_exam_questions(count), practice_exam_allowed_students(count)')
       .order('created_at', { ascending: false });
     setExams((data as PExam[]) ?? []);
   }
   async function setPublished(e: PExam, v: boolean) {
     const { error } = await sb.from('practice_exams').update({ is_published: v }).eq('id', e.id);
     if (error) return setMsg(error.message);
-    setMsg(v ? 'تم نشر الاختبار للطلاب ✓' : 'تم إغلاق الاختبار عن الطلاب'); loadExams();
+    setMsg(v ? 'تم فتح الاختبار ✓' : 'تم إغلاق الاختبار');
+    loadExams();
+  }
+  async function convertToPractice(e: PExam) {
+    if (!window.confirm(`تحويل «${e.title}» من اختبار تعويضي مقيّد إلى اختبار تدريبي عام متاح لجميع الطلاب مع إظهار الإجابات النموذجية؟`)) return;
+    const { error } = await sb.from('practice_exams').update({ exam_mode: 'practice', is_published: true }).eq('id', e.id);
+    if (error) return setMsg(error.message);
+    setMsg('تم تحويل الاختبار إلى تدريبي عام ونشره لجميع الطلاب ✓');
+    loadExams();
+  }
+  async function openAllowedModal(e: PExam) {
+    setAllowModalExam(e);
+    setStudentSearch('');
+    setAllowBusy(true);
+    const [stRes, alRes] = await Promise.all([
+      sb.from('profiles').select('id,full_name,student_no,is_test').eq('role', 'student').order('student_no', { ascending: true }),
+      sb.from('practice_exam_allowed_students').select('student_id').eq('exam_id', e.id),
+    ]);
+    setStudents((stRes.data as StudentRow[]) ?? []);
+    setAllowedIds(((alRes.data as { student_id: string }[]) ?? []).map((x) => x.student_id));
+    setAllowBusy(false);
+  }
+  async function toggleAllowedStudent(studentId: string) {
+    if (!allowModalExam) return;
+    setAllowBusy(true);
+    const exists = allowedIds.includes(studentId);
+    if (exists) {
+      const { error } = await sb.from('practice_exam_allowed_students').delete().eq('exam_id', allowModalExam.id).eq('student_id', studentId);
+      if (!error) setAllowedIds((prev) => prev.filter((id) => id !== studentId));
+    } else {
+      const { error } = await sb.from('practice_exam_allowed_students').insert({ exam_id: allowModalExam.id, student_id: studentId });
+      if (!error) setAllowedIds((prev) => [...prev, studentId]);
+    }
+    setAllowBusy(false);
+    loadExams();
   }
   async function removeExam(e: PExam) {
     if (!window.confirm('حذف الاختبار «' + e.title + '» مع كل محاولات الطلاب فيه؟ لا يمكن التراجع.')) return;
@@ -60,6 +126,21 @@ export default function AdminPracticeExamsTab() {
     if (error) return setMsg(error.message);
     setPreview({ title: e.title, items: (data as PItem[]) ?? [] });
   }
+  async function openAttemptAnswers(r: Row) {
+    const { data, error } = await sb.rpc('get_practice_review', { p_attempt_id: r.attempt_id });
+    if (error) return setMsg(error.message);
+    const d = data as { score: number; max_score: number; violation_count?: number; elapsed_seconds?: number | null; items: ReviewItem[] };
+    setAttemptReview({
+      studentName: r.student_name ?? '—',
+      examTitle: r.exam_title,
+      score: d.score,
+      max_score: d.max_score,
+      violation_count: d.violation_count ?? r.violation_count ?? 0,
+      elapsed_seconds: d.elapsed_seconds ?? r.elapsed_seconds ?? null,
+      items: d.items ?? [],
+    });
+  }
+
   useEffect(() => { loadReport(); loadExams(); }, []);
   useEffect(() => {
     if (view === 'new' && bank.length === 0)
@@ -69,6 +150,8 @@ export default function AdminPracticeExamsTab() {
   const shownRows = useMemo(() => rows.filter((r) =>
     `${r.student_name ?? ''} ${r.student_number ?? ''} ${r.exam_title}`.includes(filter)), [rows, filter]);
   const shownBank = useMemo(() => bank.filter((q) => q.q_text.includes(search)), [bank, search]);
+  const shownStudents = useMemo(() => students.filter((s) =>
+    `${s.full_name} ${s.student_no ?? ''}`.includes(studentSearch)), [students, studentSearch]);
   const maxScore = useMemo(() => picked.reduce((s, id) => s + Number(bank.find((q) => q.id === id)?.q_score ?? 1), 0), [picked, bank]);
 
   const toggle = (id: string) =>
@@ -92,7 +175,7 @@ export default function AdminPracticeExamsTab() {
   return (
     <div dir="rtl" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl p-4 text-white" style={{ background: BLUE }}>
-        <h2 className="text-xl font-bold">الاختبارات التدريبية</h2>
+        <h2 className="text-xl font-bold">الاختبارات التدريبية والتعويضية</h2>
         <div className="flex gap-2">
           <button onClick={() => setView('exams')} className="rounded-lg px-3 py-1"
             style={{ background: view === 'exams' ? '#fff' : 'transparent', color: view === 'exams' ? BLUE : '#fff', border: '1px solid #fff' }}>
@@ -112,29 +195,82 @@ export default function AdminPracticeExamsTab() {
 
       {view === 'exams' && (
         <div className="space-y-3">
-          {exams.length === 0 && <p className="text-gray-500">لا توجد اختبارات تدريبية بعد.</p>}
-          {exams.map((e) => (
-            <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
-              <div>
-                <h3 className="font-bold" style={{ color: BLUE }}>{e.title}</h3>
-                <p className="text-sm text-gray-600">
-                  {e.practice_exam_questions?.[0]?.count ?? 0} سؤال — الدرجة العظمى {e.max_score}
-                </p>
-                <span className="text-xs font-bold" style={{ color: e.is_published ? GREEN : '#b45309' }}>
-                  {e.is_published ? '● متاح للطلاب' : '● مغلق (مسودة) — لا يراه الطلاب'}
-                </span>
+          {exams.length === 0 && <p className="text-gray-500">لا توجد اختبارات بعد.</p>}
+          {exams.map((e) => {
+            const isMakeup = e.exam_mode === 'makeup';
+            const allowedCount = e.practice_exam_allowed_students?.[0]?.count ?? 0;
+            return (
+              <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold" style={{ color: BLUE }}>{e.title}</h3>
+                    <span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white"
+                      style={{ background: isMakeup ? AMBER : BLUE }}>
+                      {isMakeup ? `🔒 تعويضي مقيّد (${allowedCount} طلاب • ${e.duration_minutes ?? 90} د)` : '🎯 تدريبي عام'}
+                    </span>
+                  </div>
+                  <p className="text-sm text-gray-600">
+                    {e.practice_exam_questions?.[0]?.count ?? 0} سؤال — الدرجة العظمى {e.max_score}
+                  </p>
+                  <span className="text-xs font-bold" style={{ color: e.is_published ? GREEN : AMBER }}>
+                    {e.is_published
+                      ? (isMakeup ? '● مفتوح للمأذون لهم فقط' : '● متاح لجميع الطلاب')
+                      : '● مغلق (مسودة) — لا يراه الطلاب'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => openPreview(e)} className="rounded-lg border px-3 py-1 text-sm font-semibold"
+                    style={{ borderColor: BLUE, color: BLUE }}>استعراض</button>
+                  {isMakeup && (
+                    <button onClick={() => openAllowedModal(e)} className="rounded-lg border px-3 py-1 text-sm font-semibold"
+                      style={{ borderColor: AMBER, color: AMBER }}>
+                      👥 المأذون لهم ({allowedCount})
+                    </button>
+                  )}
+                  <button onClick={() => setPublished(e, !e.is_published)} className="rounded-lg px-3 py-1 text-sm font-semibold text-white"
+                    style={{ background: e.is_published ? AMBER : GREEN }}>
+                    {e.is_published ? 'إغلاق' : (isMakeup ? 'فتح للمأذون لهم' : 'نشر للطلاب')}
+                  </button>
+                  {isMakeup && (
+                    <button onClick={() => convertToPractice(e)} className="rounded-lg border px-3 py-1 text-sm font-semibold"
+                      style={{ borderColor: GREEN, color: GREEN }}>
+                      تحويل لتدريبي عام
+                    </button>
+                  )}
+                  <button onClick={() => removeExam(e)} className="rounded-lg border border-red-600 px-3 py-1 text-sm text-red-600">حذف</button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button onClick={() => openPreview(e)} className="rounded-lg border px-3 py-1"
-                  style={{ borderColor: BLUE, color: BLUE }}>استعراض</button>
-                <button onClick={() => setPublished(e, !e.is_published)} className="rounded-lg px-3 py-1 text-white"
-                  style={{ background: e.is_published ? '#b45309' : GREEN }}>
-                  {e.is_published ? 'إغلاق عن الطلاب' : 'نشر للطلاب'}
-                </button>
-                <button onClick={() => removeExam(e)} className="rounded-lg border border-red-600 px-3 py-1 text-red-600">حذف</button>
-              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {allowModalExam && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3">
+          <div dir="rtl" className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold" style={{ color: BLUE }}>👥 الطلاب المأذون لهم: {allowModalExam.title}</h3>
+              <button onClick={() => setAllowModalExam(null)} className="rounded-lg px-3 py-1 text-white" style={{ background: BLUE }}>إغلاق</button>
             </div>
-          ))}
+            <p className="text-xs text-gray-600">فقط الطلاب المحددون أدناه سيشاهدون هذا الاختبار عند فتحه، ويُسمح لكل طالب بمحاولة واحدة فقط في وضع الاختبار المغلق.</p>
+            <input value={studentSearch} onChange={(e) => setStudentSearch(e.target.value)} placeholder="ابحث بالاسم أو الرقم الجامعي..." className="w-full rounded-lg border p-2 text-sm" />
+            <div className="max-h-80 overflow-y-auto rounded-lg border divide-y">
+              {shownStudents.map((s) => {
+                const checked = allowedIds.includes(s.id);
+                return (
+                  <label key={s.id} className="flex cursor-pointer items-center justify-between gap-2 p-2.5 hover:bg-gray-50">
+                    <div className="flex items-center gap-2">
+                      <input type="checkbox" checked={checked} disabled={allowBusy} onChange={() => void toggleAllowedStudent(s.id)} style={{ accentColor: GREEN }} />
+                      <span className="text-sm font-semibold">{s.full_name}</span>
+                      {s.is_test && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">تجريبي</span>}
+                    </div>
+                    <span className="font-mono text-xs text-gray-500" dir="ltr">{s.student_no ?? '—'}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-xs font-bold" style={{ color: GREEN }}>المأذون لهم حالياً: {allowedIds.length} طالب</p>
+          </div>
         </div>
       )}
 
@@ -166,6 +302,59 @@ export default function AdminPracticeExamsTab() {
         </div>
       )}
 
+      {attemptReview && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3">
+          <div dir="rtl" className="mx-auto max-w-3xl space-y-3 rounded-2xl bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div>
+                <h3 className="font-bold" style={{ color: BLUE }}>إجابات الطالب: {attemptReview.studentName}</h3>
+                <p className="text-xs text-gray-600">
+                  {attemptReview.examTitle} — الدرجة الآلية: <b style={{ color: GREEN }}>{attemptReview.score} / {attemptReview.max_score}</b>
+                  {' • '}مخالفات الخروج: <b style={{ color: (attemptReview.violation_count ?? 0) > 0 ? RED : GREEN }}>{attemptReview.violation_count ?? 0}</b>
+                  {' • '}الزمن: <b>{fmtDuration(attemptReview.elapsed_seconds)}</b>
+                </p>
+              </div>
+              <button onClick={() => setAttemptReview(null)} className="rounded-lg px-3 py-1 text-white" style={{ background: BLUE }}>إغلاق</button>
+            </div>
+            {attemptReview.items.map((it, i) => (
+              <div key={it.id} className="rounded-xl border p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-semibold whitespace-pre-wrap text-sm">{i + 1}. {it.text}</p>
+                  <span className="shrink-0 rounded px-2 py-0.5 text-xs font-bold text-white"
+                    style={{ background: it.type === 'essay' ? BLUE : it.is_correct ? GREEN : RED }}>
+                    {it.awarded_score} / {it.q_score ?? 1}
+                  </span>
+                </div>
+                {it.type === 'mcq' && it.options.map((o) => {
+                  const isRight = o.id === it.correct_option_id;
+                  const isChosen = o.id === it.chosen_option_id;
+                  return (
+                    <div key={o.id} className="rounded border px-2 py-1 text-xs"
+                      style={isRight ? { borderColor: GREEN, background: '#198B4815' } : isChosen ? { borderColor: RED, background: '#dc262612' } : {}}>
+                      {isRight ? '✓ ' : isChosen ? '✗ ' : ''}{o.text} {isChosen ? <b>(إجابة الطالب)</b> : null}
+                    </div>
+                  );
+                })}
+                {it.type === 'essay' && (
+                  <div className="space-y-1 text-xs">
+                    <div className="rounded bg-blue-50 p-2">
+                      <b style={{ color: BLUE }}>إجابة الطالب:</b>
+                      <p className="mt-1 whitespace-pre-wrap">{it.text_answer?.trim() || '— لم يكتب إجابة —'}</p>
+                    </div>
+                    {it.model_answer && (
+                      <div className="rounded bg-gray-50 p-2">
+                        <b style={{ color: GREEN }}>الإجابة النموذجية:</b>
+                        <p className="mt-1 whitespace-pre-wrap">{it.model_answer}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {view === 'report' && (
         <>
           <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="بحث بالاسم أو الرقم أو الاختبار"
@@ -174,7 +363,7 @@ export default function AdminPracticeExamsTab() {
             <table className="w-full text-right text-sm">
               <thead style={{ background: BLUE, color: '#fff' }}>
                 <tr>
-                  {['اسم الطالب', 'رقمه', 'الاختبار', 'المحاولة', 'الدرجة', 'التاريخ'].map((h) => (
+                  {['اسم الطالب', 'رقمه', 'الاختبار', 'النوع', 'الدرجة', 'مخالفات', 'الزمن', 'التاريخ', 'إجراء'].map((h) => (
                     <th key={h} className="p-2">{h}</th>
                   ))}
                 </tr>
@@ -182,16 +371,29 @@ export default function AdminPracticeExamsTab() {
               <tbody>
                 {shownRows.map((r) => (
                   <tr key={r.attempt_id} className="border-t">
-                    <td className="p-2">{r.student_name ?? '—'}</td>
-                    <td className="p-2">{r.student_number ?? '—'}</td>
+                    <td className="p-2 font-semibold">{r.student_name ?? '—'}</td>
+                    <td className="p-2 font-mono text-xs">{r.student_number ?? '—'}</td>
                     <td className="p-2">{r.exam_title}</td>
-                    <td className="p-2">{r.attempt_no} من {r.attempts_total}</td>
+                    <td className="p-2">
+                      <span className="rounded px-2 py-0.5 text-xs font-bold text-white"
+                        style={{ background: r.exam_mode === 'makeup' ? AMBER : BLUE }}>
+                        {r.exam_mode === 'makeup' ? 'تعويضي' : 'تدريبي'}
+                      </span>
+                    </td>
                     <td className="p-2 font-bold" style={{ color: GREEN }}>{r.score} / {r.max_score}</td>
-                    <td className="p-2">{new Date(r.created_at).toLocaleString('ar-EG')}</td>
+                    <td className="p-2 font-bold" style={{ color: (r.violation_count ?? 0) > 0 ? RED : GREEN }}>
+                      {r.violation_count ?? 0}
+                    </td>
+                    <td className="p-2 text-xs">{fmtDuration(r.elapsed_seconds)}</td>
+                    <td className="p-2 text-xs">{new Date(r.created_at).toLocaleString('ar-EG')}</td>
+                    <td className="p-2">
+                      <button onClick={() => void openAttemptAnswers(r)} className="rounded border px-2 py-1 text-xs font-semibold"
+                        style={{ borderColor: BLUE, color: BLUE }}>عرض الإجابات</button>
+                    </td>
                   </tr>
                 ))}
                 {shownRows.length === 0 && (
-                  <tr><td colSpan={6} className="p-4 text-center text-gray-500">لا توجد محاولات.</td></tr>
+                  <tr><td colSpan={9} className="p-4 text-center text-gray-500">لا توجد محاولات.</td></tr>
                 )}
               </tbody>
             </table>
