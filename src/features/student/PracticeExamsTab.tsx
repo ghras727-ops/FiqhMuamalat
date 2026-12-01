@@ -367,6 +367,21 @@ export default function PracticeExamsTab() {
           <p className="mt-1 text-sm opacity-90">تدرّب بحرية على أسئلة الاختبارات السابقة، كما تظهر هنا الاختبارات التعويضية الخاصة بالطلاب المأذون لهم.</p>
         </div>
         {error && <p className="rounded bg-red-50 p-2 text-red-700">{error}</p>}
+        {exams.filter((e) => e.exam_mode === 'makeup' && !current[e.id]).map((m) => (
+          <div key={'alert-' + m.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4 shadow-sm"
+            style={{ borderColor: AMBER, background: '#fffbeb' }}>
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-amber-900">🔔 تنبيه هام: لديك اختبار تعويضي متاح الآن</div>
+              <p className="mt-1 text-sm text-amber-800">
+                تم فتح <b>«{m.title}»</b> لك ({m.duration_minutes ?? 90} دقيقة • محاولة واحدة). يُرجى الدخول وإكماله دون مغادرة صفحة الاختبار.
+              </p>
+            </div>
+            <button disabled={busy} onClick={() => open(m)} className="rounded-xl px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+              style={{ background: AMBER }}>
+              بدء الاختبار التعويضي 🔒
+            </button>
+          </div>
+        ))}
         {exams.length === 0 && <p className="rounded-xl border bg-white p-6 text-center text-gray-500">لا توجد اختبارات متاحة الآن.</p>}
         {exams.map((e) => {
           const isMakeup = e.exam_mode === 'makeup';
@@ -475,6 +490,21 @@ export default function PracticeExamsTab() {
           </div>
         )}
         {error && <p className="rounded bg-red-50 p-2 text-red-700">{error}</p>}
+        {exams.filter((e) => e.exam_mode === 'makeup' && !current[e.id]).map((m) => (
+          <div key={'alert-' + m.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 p-4 shadow-sm"
+            style={{ borderColor: AMBER, background: '#fffbeb' }}>
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-amber-900">🔔 تنبيه هام: لديك اختبار تعويضي متاح الآن</div>
+              <p className="mt-1 text-sm text-amber-800">
+                تم فتح <b>«{m.title}»</b> لك ({m.duration_minutes ?? 90} دقيقة • محاولة واحدة). يُرجى الدخول وإكماله دون مغادرة صفحة الاختبار.
+              </p>
+            </div>
+            <button disabled={busy} onClick={() => open(m)} className="rounded-xl px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
+              style={{ background: AMBER }}>
+              بدء الاختبار التعويضي 🔒
+            </button>
+          </div>
+        ))}
 
         {q && (
           <div className="space-y-4 rounded-2xl border bg-white p-5 shadow-sm">

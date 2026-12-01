@@ -535,7 +535,7 @@ export default function AdminPracticeExamsTab() {
                         <button
                           onClick={async () => {
                             if (!window.confirm(`السماح للطالب «${r.student_name ?? 'الطالب'}» بإعادة اختبار «${r.exam_title}»؟`)) return;
-                            const { error: err } = await sb.from('practice_attempts').update({ is_current: false }).eq('id', r.attempt_id);
+                            const { error: err } = await sb.rpc('admin_reset_practice_attempt', { p_attempt_id: r.attempt_id });
                             if (err) { window.alert('تعذّر السماح بالإعادة: ' + err.message); return; }
                             setRows((prev) => prev.filter((x) => x.attempt_id !== r.attempt_id));
                           }}
