@@ -374,37 +374,45 @@ export default function PracticeExamsTab() {
           const cur = current[e.id];
           const p = cur && e.max_score > 0 ? Math.round((cur.score / e.max_score) * 100) : null;
           return (
-            <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm"
+            <div key={e.id} className="flex flex-col gap-3 rounded-2xl border bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
               style={isMakeup ? { borderColor: AMBER, borderWidth: '2px' } : {}}>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-bold" style={{ color: BLUE }}>{e.title}</h3>
-                  {isMakeup && (
-                    <span className="rounded-full px-2.5 py-0.5 text-xs font-bold text-white" style={{ background: AMBER }}>
-                      🔒 اختبار تعويضي • {e.duration_minutes ?? 90} دقيقة • محاولة واحدة
-                    </span>
-                  )}
-                </div>
-                {e.description && <p className="mt-1 text-sm text-gray-600">{e.description}</p>}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <h3 className="text-base font-bold leading-snug sm:text-lg" style={{ color: BLUE }}>{e.title}</h3>
+                {isMakeup && (
+                  <div className="inline-flex flex-wrap items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold text-white" style={{ background: AMBER }}>
+                    <span>🔒 اختبار تعويضي</span>
+                    <span>•</span>
+                    <span>{e.duration_minutes ?? 90} دقيقة</span>
+                    <span>•</span>
+                    <span>محاولة واحدة</span>
+                  </div>
+                )}
+                {e.description && <p className="text-sm leading-relaxed text-gray-600">{e.description}</p>}
                 {!isMakeup && cur && p !== null && (
-                  <span className="mt-2 inline-block rounded-full px-3 py-0.5 text-xs font-bold text-white" style={{ background: p >= 60 ? GREEN : AMBER }}>
-                    آخر نتيجة: {cur.score} / {e.max_score} ({p}%)
-                  </span>
+                  <div>
+                    <span className="inline-block rounded-lg px-3 py-1 text-xs font-bold text-white" style={{ background: p >= 60 ? GREEN : AMBER }}>
+                      آخر نتيجة: {cur.score} / {e.max_score} ({p}%)
+                    </span>
+                  </div>
                 )}
                 {isMakeup && cur && (
-                  <span className="mt-2 inline-block rounded-full px-3 py-0.5 text-xs font-bold text-white" style={{ background: GREEN }}>
-                    ✓ تم تسليم الاختبار التعويضي بنجاح
-                  </span>
+                  <div>
+                    <span className="inline-block rounded-lg px-3 py-1 text-xs font-bold text-white" style={{ background: GREEN }}>
+                      ✓ تم تسليم الاختبار التعويضي بنجاح
+                    </span>
+                  </div>
                 )}
               </div>
-              {isMakeup && cur ? (
-                <span className="rounded-xl bg-gray-100 px-4 py-2 text-sm font-bold text-gray-600">مكتمل ✓</span>
-              ) : (
-                <button disabled={busy} onClick={() => open(e)} className="rounded-xl px-5 py-2 font-bold text-white disabled:opacity-60"
-                  style={{ background: isMakeup ? AMBER : cur ? GREEN : BLUE }}>
-                  {isMakeup ? 'بدء الاختبار التعويضي 🔒' : cur ? 'استعراض نتيجتي' : 'ابدأ الاختبار ←'}
-                </button>
-              )}
+              <div className="shrink-0 sm:ms-2">
+                {isMakeup && cur ? (
+                  <span className="block w-full rounded-xl bg-gray-100 px-4 py-2.5 text-center text-sm font-bold text-gray-600 sm:inline-block sm:w-auto">مكتمل ✓</span>
+                ) : (
+                  <button disabled={busy} onClick={() => open(e)} className="w-full rounded-xl px-5 py-2.5 text-center text-sm font-bold text-white shadow-sm transition active:scale-[0.99] disabled:opacity-60 sm:w-auto sm:text-base"
+                    style={{ background: isMakeup ? AMBER : cur ? GREEN : BLUE }}>
+                    {isMakeup ? 'بدء الاختبار التعويضي 🔒' : cur ? 'استعراض نتيجتي' : 'ابدأ الاختبار ←'}
+                  </button>
+                )}
+              </div>
             </div>
           );
         })}
