@@ -529,8 +529,22 @@ export default function AdminPracticeExamsTab() {
                     <td className="p-2 text-xs">{fmtDuration(r.elapsed_seconds)}</td>
                     <td className="p-2 text-xs">{new Date(r.created_at).toLocaleString('ar-EG')}</td>
                     <td className="p-2">
-                      <button onClick={() => void openAttemptAnswers(r)} className="rounded border px-2 py-1 text-xs font-semibold"
-                        style={{ borderColor: BLUE, color: BLUE }}>عرض وتصحيح</button>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button onClick={() => void openAttemptAnswers(r)} className="rounded border px-2 py-1 text-xs font-semibold"
+                          style={{ borderColor: BLUE, color: BLUE }}>عرض وتصحيح</button>
+                        <button
+                          onClick={async () => {
+                            if (!window.confirm(`السماح للطالب «${r.student_name ?? 'الطالب'}» بإعادة اختبار «${r.exam_title}»؟`)) return;
+                            const { error: err } = await sb.from('practice_attempts').update({ is_current: false }).eq('id', r.attempt_id);
+                            if (err) { window.alert('تعذّر السماح بالإعادة: ' + err.message); return; }
+                            setRows((prev) => prev.filter((x) => x.attempt_id !== r.attempt_id));
+                          }}
+                          className="rounded border px-2 py-1 text-xs font-semibold"
+                          style={{ borderColor: AMBER, color: AMBER }}
+                        >
+                          🔄 إعادة
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

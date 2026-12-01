@@ -245,8 +245,12 @@ export default function PracticeExamsTab() {
   useEffect(() => {
     if (phase !== 'taking' || active?.exam_mode !== 'makeup') return;
     const maxV = active.max_violations ?? 3;
+    let lastViolationAt = 0;
     const recordViolation = (reason: string) => {
       if (submittingRef.current) return;
+      const now = Date.now();
+      if (now - lastViolationAt < 1500) return;
+      lastViolationAt = now;
       const next = violationsRef.current + 1;
       violationsRef.current = next;
       setViolations(next);
@@ -257,11 +261,17 @@ export default function PracticeExamsTab() {
     };
     const onVis = () => { if (document.hidden) recordViolation('تم رصد مغادرة صفحة الاختبار.'); };
     const onFs = () => { if (!document.fullscreenElement) recordViolation('تم الخروج من وضع ملء الشاشة.'); };
+    const onBlur = () => { recordViolation('تم رصد الانتقال خارج نافذة الاختبار.'); };
+    const onPageHide = () => { recordViolation('تم رصد إغلاق أو إخفاء صفحة الاختبار.'); };
     document.addEventListener('visibilitychange', onVis);
     document.addEventListener('fullscreenchange', onFs);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       document.removeEventListener('fullscreenchange', onFs);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [phase, active, doSubmit]);
 
