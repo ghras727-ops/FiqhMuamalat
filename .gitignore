@@ -30,3 +30,5 @@ dist-ssr
 
 # QA Lab Local Tool
 .qa-lab/
+.env*.bak*
+_schema_new.sql
