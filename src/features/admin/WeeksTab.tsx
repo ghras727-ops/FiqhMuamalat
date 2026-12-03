@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 
 const card = 'rounded-2xl border border-light-blue bg-white p-5 shadow-sm'
@@ -75,7 +75,6 @@ export default function WeeksTab() {
 
   const load = useCallback(async () => {
     if (!supabase) return
-    setLoading(true)
     const [w, l, m] = await Promise.all([
       supabase.from('weeks').select('id,number,title,summary,published').order('number'),
       supabase.from('lessons').select('id,week_id,title,body,position,published').order('position'),
@@ -470,7 +469,7 @@ function LessonBlock({ lesson, materials, onChanged, onOpenViewer }: {
       .update({ title: title.trim(), body: body.trim() || null })
       .eq('id', lesson.id)
     setBusy(false)
-    if (error) setErr(error.message); else onChanged()
+    if (error) setErr(error.message); else setExpanded(false); onChanged()
   }
 
   async function togglePublish() {
