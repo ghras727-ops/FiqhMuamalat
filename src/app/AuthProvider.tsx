@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { FunctionsHttpError, type Session } from '@supabase/supabase-js'
+import { type Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import { arabicAuthError } from '../lib/authErrors'
 import type { Profile } from '../types'
@@ -9,7 +9,6 @@ import { AuthContext } from './auth-context'
  * اسم Edge Function الخاصة بتغيير كلمة المرور كما يظهر في لوحة Supabase.
  * (لوحة Supabase تسمّي الدوال أسماء عشوائية، فنحفظ الاسم في مكان واحد.)
  */
-const CHANGE_PASSWORD_FUNCTION = 'dynamic-responder'
 
 const STUDENT_NO_PATTERN = /^[A-Z]{2}[0-9]{4,8}$/
 
@@ -22,17 +21,6 @@ function toLoginEmail(identifier: string): string | null {
   return `${studentNo.toLowerCase()}@students.invalid`
 }
 
-const FUNCTION_ERRORS: Record<string, string> = {
-  current_password_incorrect: 'كلمة المرور الحالية غير صحيحة.',
-  password_length_8_to_72: 'كلمة المرور الجديدة يجب أن تكون من 8 إلى 72 محرفًا.',
-  password_needs_letter_and_digit: 'كلمة المرور الجديدة يجب أن تحتوي حرفًا ورقمًا على الأقل.',
-  password_same_as_current: 'كلمة المرور الجديدة يجب أن تختلف عن الحالية.',
-  missing_fields: 'أدخل كلمة المرور الحالية والجديدة.',
-  flag_update_failed_contact_teacher:
-    'تغيّرت كلمة المرور لكن تعذّر إكمال التفعيل. تواصل مع الأستاذ.',
-  unauthorized: 'انتهت الجلسة. سجّل الدخول من جديد.',
-  forbidden: 'هذا الحساب غير مسموح له بتغيير كلمة المرور من هنا.',
-}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
@@ -100,21 +88,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!studentNo) return 'تعذّر تحديد الحساب. سجّل الدخول من جديد.'
       if (!currentPassword || !newPassword) return 'أدخل كلمة المرور الحالية والجديدة.'
 
-      const { error } = await supabase.functions.invoke(CHANGE_PASSWORD_FUNCTION, {
-        body: { current_password: currentPassword, new_password: newPassword },
-      })
+      if (newPassword.length < 8 || newPassword.length > 72) {
+        return 'كلمة المرور الجديدة يجب أن تكون من 8 إلى 72 محرفًا.'
+      }
+      if (!/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+        return 'كلمة المرور الجديدة يجب أن تحتوي حرفًا ورقمًا على الأقل.'
+      }
+      if (newPassword === currentPassword) {
+        return 'كلمة المرور الجديدة يجب أن تختلف عن الحالية.'
+      }
 
-      if (error) {
-        if (error instanceof FunctionsHttpError) {
-          try {
-            const body = await error.context.json()
-            const known = FUNCTION_ERRORS[String(body?.error ?? '')]
-            if (known) return known
-          } catch {
-            // نتجاهل: نعرض الرسالة العامة أدناه
-          }
-        }
-        return 'تعذّر تغيير كلمة المرور. حاول مرة أخرى.'
+      const verifyEmail = `${studentNo.toLowerCase()}@students.invalid`
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email: verifyEmail,
+        password: currentPassword,
+      })
+      if (verifyError) {
+        return 'كلمة المرور الحالية غير صحيحة.'
+      }
+
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: newPassword,
+      })
+      if (updateError) {
+        return 'تعذّر تحديث كلمة المرور. حاول مرة أخرى.'
+      }
+
+      const { error: flagError } = await supabase.rpc('clear_must_change_password')
+      if (flagError) {
+        return 'تغيّرت كلمة المرور لكن تعذّر إكمال التفعيل. تواصل مع الأستاذ.'
       }
 
       // نجح التغيير: ندخل بالكلمة الجديدة للحصول على جلسة سليمة، ثم نعيد تحميل الملف.
