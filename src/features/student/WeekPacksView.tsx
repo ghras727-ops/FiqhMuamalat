@@ -25,6 +25,13 @@ interface ViewState {
 
 const BUCKET = 'course-files'
 
+function getExternalUrl(m: Pick<Material, 'url' | 'view_path' | 'download_path'>): string | null {
+  for (const candidate of [m.url, m.view_path, m.download_path]) {
+    if (candidate && /^https?:\/\//i.test(candidate.trim())) return candidate.trim()
+  }
+  return null
+}
+
 function extFromPath(path: string): string {
   const i = path.lastIndexOf('.')
   return i > 0 ? path.slice(i + 1).toLowerCase() : ''
@@ -72,6 +79,12 @@ export default function WeekPacksView() {
       const nextDownload: Record<string, string | null> = {}
 
       for (const mat of mats) {
+        const extUrl = getExternalUrl(mat)
+        if (extUrl) {
+          nextView[mat.id] = extUrl
+          nextDownload[mat.id] = null
+          continue
+        }
         if (mat.kind === 'link') {
           nextView[mat.id] = mat.url
           nextDownload[mat.id] = null
@@ -236,13 +249,13 @@ function LessonView({ lesson, materials, viewUrls, downloadUrls, onOpen }: {
           )}
 
           {docs.length > 0 && (
-            <MaterialGroup title="📄 المادة الخام" items={docs} viewUrls={viewUrls} downloadUrls={downloadUrls} onOpen={onOpen} />
+            <MaterialGroup title="📄 المادة الخام (الدروس والشرح)" items={docs} viewUrls={viewUrls} downloadUrls={downloadUrls} onOpen={onOpen} />
           )}
           {slides.length > 0 && (
-            <MaterialGroup title="📊 العرض التقديمي" items={slides} viewUrls={viewUrls} downloadUrls={downloadUrls} onOpen={onOpen} />
+            <MaterialGroup title="📊 العرض التقديمي (باوربوينت)" items={slides} viewUrls={viewUrls} downloadUrls={downloadUrls} onOpen={onOpen} />
           )}
           {links.length > 0 && (
-            <MaterialGroup title="🔗 روابط خارجية" items={links} viewUrls={viewUrls} downloadUrls={downloadUrls} onOpen={onOpen} />
+            <MaterialGroup title="🔗 روابط خارجية (فيديوهات ومواد مساندة)" items={links} viewUrls={viewUrls} downloadUrls={downloadUrls} onOpen={onOpen} />
           )}
         </div>
       )}
@@ -268,7 +281,8 @@ function MaterialGroup({ title, items, viewUrls, downloadUrls, onOpen }: {
           const view = viewUrls[m.id]
           const dl = downloadUrls[m.id]
           const canView = !!view
-          const isLink = m.kind === 'link'
+          const extUrl = getExternalUrl(m)
+          const isExternal = m.kind === 'link' || !!extUrl
           return (
             <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-light-blue p-3 transition hover:border-primary/40 hover:shadow-sm">
               <div className="min-w-0 flex-1">
@@ -276,7 +290,7 @@ function MaterialGroup({ title, items, viewUrls, downloadUrls, onOpen }: {
                   {m.kind === 'link' && '🔗 '}{m.kind === 'slides' && '📊 '}{m.kind === 'document' && '📄 '}
                   {m.title}
                 </div>
-                {isLink && m.url && (
+                {m.kind === 'link' && m.url && (
                   <div className="mt-1 break-all text-xs text-ink-muted" dir="ltr">{m.url}</div>
                 )}
               </div>
@@ -285,7 +299,7 @@ function MaterialGroup({ title, items, viewUrls, downloadUrls, onOpen }: {
                 <button
                   type="button"
                   disabled={!canView}
-                  onClick={() => isLink && view
+                  onClick={() => isExternal && view
                     ? window.open(view, '_blank', 'noreferrer')
                     : onOpen(m)}
                   className={
@@ -295,10 +309,10 @@ function MaterialGroup({ title, items, viewUrls, downloadUrls, onOpen }: {
                       : 'cursor-not-allowed border-ink/20 text-ink/40')
                   }
                 >
-                  {isLink ? '🔗 فتح الرابط ↗' : '📖 عرض'}
+                  {isExternal ? (m.kind === 'link' ? '🔗 فتح الرابط ↗' : '📖 فتح ↗') : '📖 عرض'}
                 </button>
 
-                {!isLink && dl && (
+                {!isExternal && dl && (
                   <a
                     href={dl}
                     download

@@ -302,7 +302,9 @@ export default function FeedTab() {
   }
 
   async function openLinkedMaterial(m: MaterialWithCtx): Promise<string | null> {
-    if (m.kind === 'link' && m.url) return m.url
+    for (const candidate of [m.url, m.view_path, m.download_path]) {
+      if (candidate && /^https?:\/\//i.test(candidate.trim())) return candidate.trim()
+    }
     if (!supabase) return null
     const path = m.view_path ?? m.download_path
     if (!path) return null

@@ -23,6 +23,13 @@ interface WeekOption {
 }
 
 const BUCKET = 'course-files'
+
+function getExternalUrl(m: Pick<Material, 'url' | 'view_path' | 'download_path'>): string | null {
+  for (const candidate of [m.url, m.view_path, m.download_path]) {
+    if (candidate && /^https?:\/\//i.test(candidate.trim())) return candidate.trim()
+  }
+  return null
+}
 const MAX_BYTES = 50 * 1024 * 1024
 const ALLOWED_MIME = new Set([
   'application/pdf',
@@ -66,6 +73,7 @@ export default function MaterialsTab({ weekId: lockedWeekId }: { weekId?: string
   const [showAdd, setShowAdd] = useState(false)
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<Kind>('document')
+  const [source, setSource] = useState<'drive' | 'file'>('drive')
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState('')
   const [fileInputKey, setFileInputKey] = useState(0)
@@ -109,6 +117,7 @@ export default function MaterialsTab({ weekId: lockedWeekId }: { weekId?: string
   function resetForm() {
     setTitle('')
     setKind('document')
+    setSource('drive')
     setFile(null)
     setUrl('')
     setFileInputKey((k) => k + 1)
@@ -157,17 +166,17 @@ export default function MaterialsTab({ weekId: lockedWeekId }: { weekId?: string
     setError(null)
 
     try {
-      if (kind === 'link') {
+      if (kind === 'link' || source === 'drive') {
         const trimmed = url.trim()
-        if (!/^https:\/\//i.test(trimmed)) {
-          setError('الرابط يجب أن يبدأ بـ https://')
+        if (!/^https?:\/\//i.test(trimmed)) {
+          setError('الرابط يجب أن يبدأ بـ https:// أو http://')
           return
         }
         const { error: err } = await supabase.from('materials').insert({
           week_id: effectiveWeekId,
           lesson_id: null,
           title: title.trim(),
-          kind: 'link',
+          kind,
           url: trimmed,
           view_path: null,
           download_path: null,
@@ -264,11 +273,12 @@ export default function MaterialsTab({ weekId: lockedWeekId }: { weekId?: string
   }
 
   async function openMaterial(m: Material) {
-    if (!supabase) return
-    if (m.kind === 'link' && m.url) {
-      window.open(m.url, '_blank', 'noreferrer')
+    const extUrl = getExternalUrl(m)
+    if (extUrl) {
+      window.open(extUrl, '_blank', 'noreferrer')
       return
     }
+    if (!supabase) return
     const path = m.view_path ?? m.download_path
     if (!path) {
       setError('لا يوجد مسار للملف.')
@@ -330,20 +340,54 @@ export default function MaterialsTab({ weekId: lockedWeekId }: { weekId?: string
             </div>
 
             {kind !== 'link' ? (
-              <div>
-                <label className={label}>الملف</label>
-                <input
-                  key={fileInputKey}
-                  type="file"
-                  className={input}
-                  accept=".pdf,.doc,.docx,.ppt,.pptx"
-                  onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
-                />
-                <p className="mt-1 text-xs text-ink/60">PDF, DOC, DOCX, PPT, PPTX — حتى 50 MB.</p>
+              <div className="space-y-3">
+                <div>
+                  <label className={label}>مصدر المادة</label>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={source === 'drive' ? btn : btnOutline}
+                      onClick={() => { setSource('drive'); setError(null) }}
+                    >
+                      🔗 رابط Google Drive (الافتراضي)
+                    </button>
+                    <button
+                      type="button"
+                      className={source === 'file' ? btn : btnOutline}
+                      onClick={() => { setSource('file'); setError(null) }}
+                    >
+                      📁 رفع ملف من الجهاز (اختياري)
+                    </button>
+                  </div>
+                </div>
+                {source === 'drive' ? (
+                  <div>
+                    <label className={label}>رابط Google Drive</label>
+                    <input
+                      className={input}
+                      dir="ltr"
+                      placeholder="https://drive.google.com/..."
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className={label}>الملف</label>
+                    <input
+                      key={fileInputKey}
+                      type="file"
+                      className={input}
+                      accept=".pdf,.doc,.docx,.ppt,.pptx"
+                      onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
+                    />
+                    <p className="mt-1 text-xs text-ink/60">PDF, DOC, DOCX, PPT, PPTX — حتى 50 MB.</p>
+                  </div>
+                )}
               </div>
             ) : (
               <div>
-                <label className={label}>الرابط</label>
+                <label className={label}>الرابط (فيديو أو مصدر خارجي)</label>
                 <input
                   className={input}
                   dir="ltr"

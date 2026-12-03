@@ -33,6 +33,13 @@ interface ViewState {
 
 const BUCKET = 'course-files'
 
+function getExternalUrl(m: Pick<Material, 'url' | 'view_path' | 'download_path'>): string | null {
+  for (const candidate of [m.url, m.view_path, m.download_path]) {
+    if (candidate && /^https?:\/\//i.test(candidate.trim())) return candidate.trim()
+  }
+  return null
+}
+
 function extOf(name: string): string {
   const i = name.lastIndexOf('.')
   return i > 0 ? name.slice(i + 1).toLowerCase() : 'bin'
@@ -334,11 +341,12 @@ function WeekEditor({ week, lessons, materials, onChanged, onDeleted }: {
   }
 
   async function openViewer(m: Material) {
-    if (!supabase) return
-    if (m.kind === 'link' && m.url) {
-      window.open(m.url, '_blank', 'noreferrer')
+    const extUrl = getExternalUrl(m)
+    if (extUrl) {
+      window.open(extUrl, '_blank', 'noreferrer')
       return
     }
+    if (!supabase) return
     const path = m.view_path ?? m.download_path
     if (!path) { setErr('لا يوجد مسار للملف.'); return }
     setBusy(true); setErr(null)
@@ -531,17 +539,17 @@ function LessonBlock({ lesson, materials, onChanged, onOpenViewer }: {
 
           <MaterialSection
             lessonId={lesson.id} weekId={lesson.week_id} kind="document"
-            title="📄 المادة الخام" subtitle="أي صيغة ملف"
+            title="📄 المادة الخام (الدروس والشرح)" subtitle="رابط Google Drive (الافتراضي) أو رفع ملف Word / PDF"
             items={docs} onChanged={onChanged} onOpenViewer={onOpenViewer}
           />
           <MaterialSection
             lessonId={lesson.id} weekId={lesson.week_id} kind="slides"
-            title="📊 العرض التقديمي" subtitle="PowerPoint أو PDF"
+            title="📊 العرض التقديمي (باوربوينت)" subtitle="رابط Google Drive (الافتراضي) أو رفع ملف PowerPoint"
             items={slides} onChanged={onChanged} onOpenViewer={onOpenViewer}
           />
           <MaterialSection
             lessonId={lesson.id} weekId={lesson.week_id} kind="link"
-            title="🔗 روابط خارجية" subtitle="فيديوهات، مصادر، شروح"
+            title="🔗 روابط خارجية (فيديوهات ومواد مساندة)" subtitle="فيديوهات، يوتيوب، مصادر خارجية"
             items={links} onChanged={onChanged} onOpenViewer={onOpenViewer}
           />
         </div>
@@ -640,8 +648,8 @@ function MaterialItem({ material, onChanged, onOpenViewer }: {
           </span>
           <div className="min-w-0 flex-1">
             <div className="truncate font-semibold text-ink">{material.title}</div>
-            {material.kind === 'link' && material.url && (
-              <div className="truncate text-xs text-ink-muted" dir="ltr">{material.url}</div>
+            {getExternalUrl(material) && (
+              <div className="truncate text-xs text-ink-muted" dir="ltr">{getExternalUrl(material)}</div>
             )}
           </div>
           <span className={'rounded px-2 py-0.5 text-xs font-semibold ' + (material.published ? 'bg-secondary-soft text-secondary' : 'bg-bg text-ink-muted')}>
@@ -650,9 +658,9 @@ function MaterialItem({ material, onChanged, onOpenViewer }: {
         </div>
         <div className="flex flex-wrap gap-1">
           <button className={btnOutline} onClick={() => onOpenViewer(material)} disabled={busy}>
-            📖 عرض
+            {getExternalUrl(material) ? '🔗 فتح ↗' : '📖 عرض'}
           </button>
-          {material.kind !== 'link' && (
+          {!getExternalUrl(material) && (material.view_path || material.download_path) && (
             <button className={btnOutline} onClick={download} disabled={busy}>
               ⬇ تحميل
             </button>
@@ -742,6 +750,8 @@ function FileViewerModal({ material, url, downloadUrl, onClose }: {
 function AddFileForm({ lessonId, weekId, kind, onAdded }: {
   lessonId: string; weekId: string; kind: 'document' | 'slides'; onAdded: () => void
 }) {
+  const [source, setSource] = useState<'drive' | 'file'>('drive')
+  const [url, setUrl] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -756,12 +766,33 @@ function AddFileForm({ lessonId, weekId, kind, onAdded }: {
   }
 
   async function submit() {
-    if (!supabase || !file) return
+    if (!supabase) return
     if (!title.trim()) { setErr('العنوان مطلوب.'); return }
+
+    if (source === 'drive') {
+      const trimmed = url.trim()
+      if (!/^https?:\/\//i.test(trimmed)) {
+        setErr('الرابط يجب أن يبدأ بـ https:// أو http://')
+        return
+      }
+      setBusy(true); setErr(null)
+      const { error: insErr } = await supabase.from('materials').insert({
+        week_id: weekId, lesson_id: lessonId, title: title.trim(), kind,
+        url: trimmed, view_path: null, download_path: null,
+        position: 1, published: false,
+      })
+      setBusy(false)
+      if (insErr) { setErr('فشل الحفظ: ' + insErr.message); return }
+      setUrl(''); setTitle('')
+      onAdded()
+      return
+    }
+
+    if (!file) { setErr('اختر ملفًا.'); return }
     setBusy(true); setErr(null)
     const uuid = crypto.randomUUID()
     const path = `weeks/${weekId}/${uuid}.${extOf(file.name)}`
-    const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false })
+    const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: true })
     if (upErr) { setErr('فشل الرفع: ' + upErr.message); setBusy(false); return }
     const viewable = ['application/pdf'].includes(file.type)
     const { error: insErr } = await supabase.from('materials').insert({
@@ -781,17 +812,51 @@ function AddFileForm({ lessonId, weekId, kind, onAdded }: {
   return (
     <div className="space-y-3">
       <div>
-        <label className={label}>الملف (أي صيغة)</label>
-        <input key={key} type="file" className={input} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
-        {file && <p className="mt-1 text-xs text-ink-muted">{file.name} — {(file.size / (1024 * 1024)).toFixed(2)} MB</p>}
+        <label className={label}>مصدر المادة</label>
+        <div className="mt-1 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => { setSource('drive'); setErr(null) }}
+            className={source === 'drive' ? btn : btnOutline}
+          >
+            🔗 رابط Google Drive (الافتراضي)
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSource('file'); setErr(null) }}
+            className={source === 'file' ? btn : btnOutline}
+          >
+            📁 رفع ملف من الجهاز (اختياري)
+          </button>
+        </div>
       </div>
+
+      {source === 'drive' ? (
+        <div>
+          <label className={label}>رابط Google Drive</label>
+          <input
+            className={input}
+            dir="ltr"
+            placeholder="https://drive.google.com/..."
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+          />
+        </div>
+      ) : (
+        <div>
+          <label className={label}>الملف (من الجهاز)</label>
+          <input key={key} type="file" className={input} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+          {file && <p className="mt-1 text-xs text-ink-muted">{file.name} — {(file.size / (1024 * 1024)).toFixed(2)} MB</p>}
+        </div>
+      )}
+
       <div>
         <label className={label}>العنوان</label>
         <input className={input} value={title} onChange={(e) => setTitle(e.target.value)} />
       </div>
       {err && <p className="text-xs font-semibold text-error">{err}</p>}
-      <button className={btn} onClick={submit} disabled={busy || !file}>
-        {busy ? 'جارٍ الرفع...' : 'رفع'}
+      <button className={btn} onClick={submit} disabled={busy || (source === 'file' && !file)}>
+        {busy ? (source === 'drive' ? 'جارٍ الحفظ...' : 'جارٍ الرفع...') : (source === 'drive' ? 'حفظ الرابط' : 'رفع')}
       </button>
     </div>
   )
