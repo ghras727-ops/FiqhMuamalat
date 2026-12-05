@@ -37,6 +37,11 @@ export default function StudentsTab() {
   const [created, setCreated] = useState<CreatedRow[] | null>(null)
 
   // حالة نافذة كلمة المرور المؤقتة
+  const [showBulk, setShowBulk] = useState(false)
+  const [bulkSel, setBulkSel] = useState<Record<string, boolean>>({})
+  const [bulkRunning, setBulkRunning] = useState(false)
+  const [bulkDone, setBulkDone] = useState<{ ok: { name: string; no: string; pass: string }[]; failed: string[] } | null>(null)
+
   const [tempPassword, setTempPassword] = useState<{ name: string; pass: string } | null>(null)
 
   // edit state
@@ -148,6 +153,52 @@ export default function StudentsTab() {
     const count = (data as { deleted_attempts?: number } | null)?.deleted_attempts ?? 0
     setSuccess(`تم حذف الطالب و${count} محاولة مرتبطة به.`)
     await load()
+  }
+
+  function openBulk() {
+    const sel: Record<string, boolean> = {}
+    for (const s of rows) sel[s.id] = s.active
+    setBulkSel(sel)
+    setBulkDone(null)
+    setShowBulk(true)
+  }
+
+  function closeBulk() {
+    if (bulkRunning) return
+    setShowBulk(false)
+    setBulkDone(null)
+  }
+
+  function downloadBulk(list: { name: string; no: string; pass: string }[]) {
+    const esc = (v: string) => '"' + v.replace(/"/g, '""') + '"'
+    const lines = ['الاسم,الرقم التعريفي,كلمة المرور المؤقتة', ...list.map((x) => [x.name, x.no, x.pass].map(esc).join(','))]
+    const csv = '\uFEFF' + lines.join('\r\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'temp-passwords.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function runBulk() {
+    if (!supabase || bulkRunning) return
+    const chosen = rows.filter((s) => bulkSel[s.id])
+    if (chosen.length === 0) return
+    if (!window.confirm(`سيتم تصفير كلمات مرور ${chosen.length} طالباً، وستتوقف كلماتهم الحالية عن العمل فوراً. متابعة؟`)) return
+    setBulkRunning(true)
+    const ok: { name: string; no: string; pass: string }[] = []
+    const failed: string[] = []
+    for (const s of chosen) {
+      const { data, error: fnErr } = await supabase.functions.invoke('reset-student-password', {
+        body: { student_id: s.id },
+      })
+      if (fnErr || !data?.success) failed.push(s.full_name)
+      else ok.push({ name: s.full_name, no: String(s.student_no ?? ''), pass: String(data.password) })
+    }
+    setBulkRunning(false)
+    setBulkDone({ ok, failed })
+    if (ok.length > 0) downloadBulk(ok)
   }
 
   async function resetPassword(r: StudentRow) {
@@ -336,6 +387,74 @@ export default function StudentsTab() {
           </div>
         )}
       </section>
+
+      <button
+        type="button"
+        onClick={openBulk}
+        className="fixed bottom-6 left-6 z-40 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-primary-hover"
+      >
+        📄 تصفير جماعي + ملف
+      </button>
+
+      {showBulk && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+          <div role="dialog" aria-modal="true" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <h3 className="text-xl font-bold text-primary">📄 تصفير جماعي لكلمات المرور</h3>
+            {bulkDone ? (
+              <>
+                <p role="status" className="mt-4 font-semibold text-secondary">
+                  ✅ تم تصفير {bulkDone.ok.length} طالباً وتنزيل الملف.
+                </p>
+                {bulkDone.failed.length > 0 && (
+                  <p role="alert" className="mt-3 rounded-xl bg-error-soft p-3 text-sm font-semibold text-error">
+                    تعذّر تصفير: {bulkDone.failed.join('، ')}
+                  </p>
+                )}
+                <p className="mt-3 text-sm font-semibold text-error">
+                  ⚠️ الملف فيه كلمات مرور حقيقية: أرسلها لكل طالب على حدة ثم احذف الملف.
+                </p>
+                <div className="mt-5 flex gap-2">
+                  {bulkDone.ok.length > 0 && (
+                    <button type="button" className={btn} onClick={() => downloadBulk(bulkDone.ok)}>تنزيل الملف مرة أخرى</button>
+                  )}
+                  <button type="button" className={btnOutline} onClick={closeBulk}>إغلاق</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mt-3 rounded-xl bg-warning-soft p-3 text-sm font-semibold text-ink">
+                  اختر الطلاب المراد تصفير كلماتهم. كلماتهم الحالية ستتوقف فوراً، وسيُطلب منهم تغيير الكلمة المؤقتة عند أول دخول.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" className={btnOutline} onClick={() => setBulkSel(Object.fromEntries(rows.map((s) => [s.id, true])))} disabled={bulkRunning}>تحديد الكل</button>
+                  <button type="button" className={btnOutline} onClick={() => setBulkSel({})} disabled={bulkRunning}>إلغاء التحديد</button>
+                </div>
+                <ul className="mt-3 max-h-80 space-y-1 overflow-y-auto">
+                  {rows.map((s) => (
+                    <li key={s.id}>
+                      <label className="flex items-center gap-2 rounded-lg p-1 text-sm text-ink hover:bg-primary-soft">
+                        <input
+                          type="checkbox"
+                          checked={!!bulkSel[s.id]}
+                          onChange={(e) => setBulkSel((prev) => ({ ...prev, [s.id]: e.target.checked }))}
+                          disabled={bulkRunning}
+                        />
+                        {s.full_name}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-5 flex gap-2">
+                  <button type="button" className={btn} onClick={() => void runBulk()} disabled={bulkRunning || !Object.values(bulkSel).some(Boolean)}>
+                    {bulkRunning ? 'جارٍ التصفير... لا تغلق الصفحة' : 'تصفير المحدَّدين وتنزيل الملف'}
+                  </button>
+                  <button type="button" className={btnOutline} onClick={closeBulk} disabled={bulkRunning}>إلغاء</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* نافذة عرض كلمة المرور المؤقتة */}
       {tempPassword && (
