@@ -103,6 +103,13 @@ export default function GradesTab() {
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
 
+  const [showSendNotes, setShowSendNotes] = useState(false)
+  const [notesSubject, setNotesSubject] = useState('')
+  const [notesBody, setNotesBody] = useState('')
+  const [sendingNotes, setSendingNotes] = useState(false)
+  const [notesError, setNotesError] = useState<string | null>(null)
+  const [notesSuccess, setNotesSuccess] = useState<string | null>(null)
+
   const [showSaveConfirm, setShowSaveConfirm] = useState(false)
   const [saveSummary, setSaveSummary] = useState<{ smartScore: number, smartMax: number, reasoningScore: number, reasoningMax: number, missingGrades: number } | null>(null)
 
@@ -509,6 +516,50 @@ export default function GradesTab() {
     }
   }
 
+  useEffect(() => {
+    if (!notesSuccess) return
+    const timer = window.setTimeout(() => setNotesSuccess(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [notesSuccess])
+
+  function openSendNotes() {
+    if (!gradingRow) return
+    const today = new Intl.DateTimeFormat('en-GB').format(new Date())
+    setNotesSubject(`ملاحظات على إجابة الدرس (${gradingRow.week_number}) - بتاريخ ${today}`)
+    setNotesBody('')
+    setNotesError(null)
+    setNotesSuccess(null)
+    setShowSendNotes(true)
+  }
+
+  async function sendNotes() {
+    const body = notesBody.trim()
+    if (!supabase || !gradingRow || !body || sendingNotes) return
+    setSendingNotes(true)
+    setNotesError(null)
+
+    const { data: auth } = await supabase.auth.getUser()
+    if (!auth.user) {
+      setNotesError('انتهت جلسة الدخول. سجّل الدخول من جديد.')
+      setSendingNotes(false)
+      return
+    }
+
+    const { error: insErr } = await supabase.from('messages').insert({
+      sender_id: auth.user.id,
+      recipient_id: gradingRow.student_id,
+      subject: notesSubject,
+      body,
+      parent_id: null,
+    })
+    setSendingNotes(false)
+    if (insErr) { setNotesError(`فشل الإرسال: ${insErr.message}`); return }
+
+    setShowSendNotes(false)
+    setNotesBody('')
+    setNotesSuccess(`✅ تم إرسال الملاحظات إلى ${gradingRow.student_name}.`)
+  }
+
   if (loading) return <section className={card}><p className="text-ink-muted text-lg">جارٍ التحميل...</p></section>
 
   const filtered = rows.filter((r) => {
@@ -733,6 +784,14 @@ export default function GradesTab() {
               >
                 {copied ? '✓ تم النسخ بنجاح' : '📋 نسخ المقالي (للذكاء الاصطناعي)'}
               </button>
+              <button
+                type="button"
+                onClick={openSendNotes}
+                className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/90"
+              >
+                ✉️ إرسال ملاحظات للطالب
+              </button>
+
               <button className={btnOutline} onClick={() => { setGradingRow(null); setGradingAnswers({}); setGrades({}) }}>إغلاق</button>
             </div>
           </div>
@@ -866,6 +925,40 @@ export default function GradesTab() {
             <button className={btnOutline} onClick={() => { setGradingRow(null); setGradingAnswers({}); setGrades({}) }} disabled={busy}>إلغاء</button>
           </div>
         </section>
+      )}
+
+      {showSendNotes && gradingRow && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="send-notes-title" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <h3 id="send-notes-title" className="text-xl font-bold text-primary">✉️ إرسال ملاحظات إلى {gradingRow.student_name}</h3>
+            <p className="mt-4 rounded-xl bg-primary-soft p-3 text-sm font-semibold text-ink">{notesSubject}</p>
+            <textarea
+              autoFocus
+              rows={12}
+              className={input + ' mt-3 resize-y leading-7'}
+              aria-label="نص الملاحظات"
+              placeholder="الصق ملاحظات الطالب هنا..."
+              value={notesBody}
+              onChange={(e) => setNotesBody(e.target.value)}
+              disabled={sendingNotes}
+            />
+            {notesError && <p role="alert" className="mt-3 rounded-xl bg-error-soft p-3 text-sm font-semibold text-error">{notesError}</p>}
+            <div className="mt-5 flex gap-2">
+              <button type="button" className={btn} onClick={() => void sendNotes()} disabled={sendingNotes || !notesBody.trim()}>
+                {sendingNotes ? 'جارٍ الإرسال...' : 'إرسال'}
+              </button>
+              <button type="button" className="rounded-xl bg-ink/10 px-5 py-2.5 text-base font-semibold text-ink-muted hover:bg-ink/20 disabled:opacity-60" onClick={() => setShowSendNotes(false)} disabled={sendingNotes}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {notesSuccess && (
+        <div role="status" className="fixed inset-x-4 bottom-6 z-[70] mx-auto w-fit rounded-xl bg-secondary px-5 py-3 text-sm font-bold text-white shadow-lg">
+          {notesSuccess}
+        </div>
       )}
 
       {showSaveConfirm && saveSummary && (

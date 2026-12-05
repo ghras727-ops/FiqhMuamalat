@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useAuth } from '../app/auth-context'
+import ChangeOwnPassword from './ChangeOwnPassword'
 
 export interface ShellTab {
   key: string
@@ -50,6 +51,7 @@ export default function AppShell({ tabs, current, onChange, children }: Props) {
               <div className="text-sm font-semibold text-ink">{profile?.full_name}</div>
               <div className="text-xs text-ink-muted">{roleLabel}</div>
             </div>
+            {profile?.role === 'teacher' && <ChangeOwnPassword />}
             <button
               type="button"
               onClick={signOut}
