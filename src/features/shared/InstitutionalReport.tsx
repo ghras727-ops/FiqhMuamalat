@@ -314,7 +314,7 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
               <thead>
                 <tr>
                   <th style={{ ...thCell, width: '24px', padding: '5px 2px', textAlign: 'center' }}>#</th>
-                  <th style={{ ...thCell, whiteSpace: 'nowrap' }}>الطالب</th>
+                  <th style={{ ...thCell, width: '1%', whiteSpace: 'nowrap', paddingLeft: '14px' }}>الطالب</th>
                   {weeks.map((w) => (
                     <th key={w.id} style={{ ...thCell, width: '36px', textAlign: 'center' }}>أ{w.number}</th>
                   ))}
@@ -332,7 +332,7 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
                   return (
                     <tr key={s.id} style={{ background: idx % 2 === 1 ? C.paper : 'white' }}>
                       <td style={{ ...tdCell, padding: '5px 2px', textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
-                      <td style={{ ...tdCell, fontWeight: 700, whiteSpace: 'nowrap' }}>{s.full_name}</td>
+                      <td style={{ ...tdCell, width: '1%', fontWeight: 700, whiteSpace: 'nowrap', paddingLeft: '14px' }}>{s.full_name}</td>
                       {s.weeks.map((wd, i) => {
                         const hasScore = wd.status === 'graded' && wd.score !== null
                         return (
@@ -366,9 +366,9 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
               <thead>
                 <tr>
                   <th style={{ ...thCell, width: '24px', padding: '5px 2px', textAlign: 'center' }}>#</th>
-                  <th style={{ ...thCell, whiteSpace: 'nowrap' }}>الطالب</th>
+                  <th style={{ ...thCell, width: '1%', whiteSpace: 'nowrap', paddingLeft: '14px' }}>الطالب</th>
                   {weeks.map((w) => (
-                    <th key={w.id} style={{ ...thCell, width: '28px', padding: '5px 2px', textAlign: 'center' }}>أ{w.number}</th>
+                    <th key={w.id} style={{ ...thCell, padding: '5px 2px', textAlign: 'center' }}>أ{w.number}</th>
                   ))}
                   <th style={{ ...thCell, width: '56px', padding: '5px 3px', textAlign: 'center', whiteSpace: 'nowrap' }}>الحضور</th>
                   <th style={{ ...thCell, width: '44px', padding: '5px 3px', textAlign: 'center' }}>النسبة</th>
@@ -383,7 +383,7 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
                   return (
                     <tr key={s.id} style={{ background: idx % 2 === 1 ? C.paper : 'white' }}>
                       <td style={{ ...tdCell, padding: '5px 2px', textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
-                      <td style={{ ...tdCell, fontWeight: 700, whiteSpace: 'nowrap' }}>{s.full_name}</td>
+                      <td style={{ ...tdCell, width: '1%', fontWeight: 700, whiteSpace: 'nowrap', paddingLeft: '14px' }}>{s.full_name}</td>
                       {s.weeks.map((wd, i) => {
                         const st = wd.attendance
                         const color = st === 'present' ? C.green : st === 'absent' ? C.red : st === 'excused' ? C.blue : C.mute

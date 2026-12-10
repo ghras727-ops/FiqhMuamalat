@@ -243,7 +243,7 @@ export default function AttendanceTab() {
       {/* نافذة التقرير */}
       {instSnapshot && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-2 md:p-6">
-          <div className="mx-auto max-w-[900px]">
+          <div className="mx-auto max-w-[1160px]">
             <div className="no-print sticky top-0 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white p-3 shadow-lg">
               <div className="text-base font-bold text-primary">
                 📋 تقرير الحضور — الأسابيع {instSnapshot.from_week}–{instSnapshot.to_week}
@@ -257,7 +257,7 @@ export default function AttendanceTab() {
                 </button>
               </div>
             </div>
-            <div className="overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="overflow-x-auto rounded-2xl bg-white shadow-2xl">
               <InstitutionalReport
                 snapshot={instSnapshot}
                 generatedAt={instSnapshot.generated_at}
