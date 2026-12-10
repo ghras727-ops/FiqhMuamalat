@@ -95,11 +95,12 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
 
       const iframe = document.createElement('iframe')
       iframe.setAttribute('aria-hidden', 'true')
+      const isLand = el.getAttribute('data-landscape') === '1'
       iframe.style.cssText =
-        'position:fixed;right:0;bottom:0;width:210mm;height:297mm;border:0;opacity:0;pointer-events:none;'
+        'position:fixed;right:0;bottom:0;width:' + (isLand ? '297mm' : '210mm') + ';height:' + (isLand ? '210mm' : '297mm') + ';border:0;opacity:0;pointer-events:none;'
       iframe.srcdoc =
         '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
-        '<style>@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0;background:#fff}</style>' +
+        '<style>@page{size:A4 ' + (isLand ? 'landscape' : 'portrait') + ';margin:0}html,body{margin:0;padding:0;background:#fff}</style>' +
         '</head><body>' + el.outerHTML + '</body></html>'
 
       iframe.onload = async () => {
@@ -224,10 +225,10 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
     <div
       ref={rootRef}
       dir="rtl"
-      className="print-area"
+      className="print-area" data-landscape={isAtt ? "1" : "0"}
       style={{
-        width: '210mm',
-        minHeight: '297mm',
+        width: isAtt ? '297mm' : '210mm',
+        minHeight: isAtt ? '210mm' : '297mm',
         background: 'white',
         color: C.ink,
         fontFamily: '"Cairo", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif',
@@ -246,14 +247,14 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
     >
       <style>{`
         .print-area, .print-area * { font-family: "Cairo", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif; }
-        @page { size: A4 portrait; margin: 0; }
+        @page { size: A4 ${isAtt ? 'landscape' : 'portrait'}; margin: 0; }
         @media print {
           html, body { margin: 0 !important; padding: 0 !important; background: white !important; height: auto !important; overflow: visible !important; }
           .print-area {
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
             position: static !important;
-            width: 210mm !important;
+            width: ${isAtt ? '297mm' : '210mm'} !important;
             margin: 0 auto !important;
             box-shadow: none !important;
             border: none !important;
@@ -312,14 +313,13 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
             <table style={tableStyle}>
               <thead>
                 <tr>
-                  <th style={{ ...thCell, width: '28px' }}>#</th>
-                  <th style={thCell}>الطالب</th>
-                  <th style={{ ...thCell, width: '60px' }}>الرقم</th>
+                  <th style={{ ...thCell, width: '24px', padding: '5px 2px', textAlign: 'center' }}>#</th>
+                  <th style={{ ...thCell, whiteSpace: 'nowrap' }}>الطالب</th>
                   {weeks.map((w) => (
                     <th key={w.id} style={{ ...thCell, width: '36px', textAlign: 'center' }}>أ{w.number}</th>
                   ))}
                   <th style={{ ...thCell, width: '76px', textAlign: 'center', whiteSpace: 'nowrap' }}>المجموع</th>
-                  <th style={{ ...thCell, width: '52px', textAlign: 'center' }}>النسبة</th>
+                  <th style={{ ...thCell, width: '44px', padding: '5px 3px', textAlign: 'center' }}>النسبة</th>
                   <th style={{ ...thCell, width: '44px', textAlign: 'center' }}>الترتيب</th>
                 </tr>
               </thead>
@@ -331,9 +331,8 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
                   const total1 = round1(s.total_score)
                   return (
                     <tr key={s.id} style={{ background: idx % 2 === 1 ? C.paper : 'white' }}>
-                      <td style={{ ...tdCell, textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
-                      <td style={{ ...tdCell, fontWeight: 700 }}>{s.full_name}</td>
-                      <td style={{ ...tdCell, fontFamily: 'monospace', fontSize: '10px' }} dir="ltr">{s.student_no ?? '—'}</td>
+                      <td style={{ ...tdCell, padding: '5px 2px', textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
+                      <td style={{ ...tdCell, fontWeight: 700, whiteSpace: 'nowrap' }}>{s.full_name}</td>
                       {s.weeks.map((wd, i) => {
                         const hasScore = wd.status === 'graded' && wd.score !== null
                         return (
@@ -366,14 +365,13 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
             <table style={tableStyle}>
               <thead>
                 <tr>
-                  <th style={{ ...thCell, width: '28px' }}>#</th>
-                  <th style={thCell}>الطالب</th>
-                  <th style={{ ...thCell, width: '60px' }}>الرقم</th>
+                  <th style={{ ...thCell, width: '24px', padding: '5px 2px', textAlign: 'center' }}>#</th>
+                  <th style={{ ...thCell, whiteSpace: 'nowrap' }}>الطالب</th>
                   {weeks.map((w) => (
-                    <th key={w.id} style={{ ...thCell, width: '38px', textAlign: 'center' }}>أ{w.number}</th>
+                    <th key={w.id} style={{ ...thCell, width: '28px', padding: '5px 2px', textAlign: 'center' }}>أ{w.number}</th>
                   ))}
-                  <th style={{ ...thCell, width: '72px', textAlign: 'center', whiteSpace: 'nowrap' }}>الحضور</th>
-                  <th style={{ ...thCell, width: '52px', textAlign: 'center' }}>النسبة</th>
+                  <th style={{ ...thCell, width: '56px', padding: '5px 3px', textAlign: 'center', whiteSpace: 'nowrap' }}>الحضور</th>
+                  <th style={{ ...thCell, width: '44px', padding: '5px 3px', textAlign: 'center' }}>النسبة</th>
                 </tr>
               </thead>
               <tbody>
@@ -384,15 +382,14 @@ export default function InstitutionalReport({ snapshot, generatedAt, mode }: Pro
                   const noData = s.weeks.every((w) => w.attendance === null)
                   return (
                     <tr key={s.id} style={{ background: idx % 2 === 1 ? C.paper : 'white' }}>
-                      <td style={{ ...tdCell, textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
-                      <td style={{ ...tdCell, fontWeight: 700 }}>{s.full_name}</td>
-                      <td style={{ ...tdCell, fontFamily: 'monospace', fontSize: '10px' }} dir="ltr">{s.student_no ?? '—'}</td>
+                      <td style={{ ...tdCell, padding: '5px 2px', textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
+                      <td style={{ ...tdCell, fontWeight: 700, whiteSpace: 'nowrap' }}>{s.full_name}</td>
                       {s.weeks.map((wd, i) => {
                         const st = wd.attendance
                         const color = st === 'present' ? C.green : st === 'absent' ? C.red : st === 'excused' ? C.blue : C.mute
                         const label = st === 'present' ? '✓' : st === 'absent' ? '✗' : st === 'excused' ? 'ع' : '—'
                         return (
-                          <td key={i} style={{ ...tdCell, textAlign: 'center', fontWeight: 800, color }}>
+                          <td key={i} style={{ ...tdCell, padding: '5px 2px', textAlign: 'center', fontWeight: 800, color }}>
                             {label}
                           </td>
                         )
