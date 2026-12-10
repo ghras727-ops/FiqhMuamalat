@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import AppShell, { type ShellTab } from '../../components/AppShell'
 import AttendanceTab from './AttendanceTab'
 import GradesTab from './GradesTab'
@@ -98,7 +98,7 @@ export default function AdminPage() {
   )
 
   const panels: { key: string; node: ReactNode }[] = [
-    { key: 'home', node: <HomeTab /> },
+    { key: 'home', node: <HomeTab onNavigate={setTab} /> },
     { key: 'weeks', node: <WeeksTab /> },
     { key: 'bank', node: <QuizSetsTab /> },
     { key: 'practice', node: <AdminPracticeExamsTab /> },
