@@ -80,6 +80,13 @@ function CommHub({ unreadCount, onRead }: { unreadCount: number; onRead: () => v
 
 export default function AdminPage() {
   const [tab, setTab] = useState('home')
+  const [gradesTarget, setGradesTarget] = useState<{ weekNumber?: number; attemptId?: string; focusRetakes?: boolean; ts: number } | null>(null)
+  const handleNavigate = (nextTab: string, payload?: { weekNumber?: number; attemptId?: string; focusRetakes?: boolean }) => {
+    if (nextTab === 'grades' && payload) {
+      setGradesTarget({ ...payload, ts: Date.now() })
+    }
+    setTab(nextTab)
+  }
   const [mounted, setMounted] = useState<string[]>(['home'])
   const { counts: unreadCounts, refresh: refreshUnread } = useUnreadMessages()
 
@@ -98,12 +105,12 @@ export default function AdminPage() {
   )
 
   const panels: { key: string; node: ReactNode }[] = [
-    { key: 'home', node: <HomeTab onNavigate={setTab} /> },
+    { key: 'home', node: <HomeTab isActive={tab === 'home'} onNavigate={handleNavigate} /> },
     { key: 'weeks', node: <WeeksTab /> },
     { key: 'bank', node: <QuizSetsTab /> },
     { key: 'practice', node: <AdminPracticeExamsTab /> },
     { key: 'assignments', node: <AssignmentsTab /> },
-    { key: 'grades', node: <GradesTab /> },
+    { key: 'grades', node: <GradesTab isActive={tab === 'grades'} target={gradesTarget} onTargetHandled={() => setGradesTarget(null)} /> },
     { key: 'students', node: <StudentsTab /> },
     { key: 'attendance', node: <AttendanceTab /> },
     { key: 'final', node: <FinalGradesTab /> },

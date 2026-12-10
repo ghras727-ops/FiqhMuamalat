@@ -80,7 +80,20 @@ function formatTestDate(iso: string | null | undefined): string {
   }
 }
 
-export default function GradesTab() {
+interface GradesNavTarget {
+  weekNumber?: number
+  attemptId?: string
+  focusRetakes?: boolean
+  ts: number
+}
+
+interface GradesTabProps {
+  isActive?: boolean
+  target?: GradesNavTarget | null
+  onTargetHandled?: () => void
+}
+
+export default function GradesTab({ isActive = true, target = null, onTargetHandled }: GradesTabProps) {
   const [rows, setRows] = useState<AttemptRow[]>([])
   const [retakeRequests, setRetakeRequests] = useState<RetakeRequest[]>([])
   const [weeks, setWeeks] = useState<WeekInfo[]>([])
@@ -240,12 +253,32 @@ export default function GradesTab() {
   useEffect(() => { void load() }, [load])
 
   useEffect(() => {
+    if (isActive) void load()
+  }, [isActive, load])
+
+  useEffect(() => {
     if (!hasInitializedWeek && weeks.length > 0 && rows.length > 0) {
-      const maxWeek = Math.max(...weeks.map(w => w.number))
+      const activeWeeks = rows.map(r => r.week_number).filter(n => n > 0)
+      const maxWeek = activeWeeks.length > 0 ? Math.max(...activeWeeks) : Math.max(...weeks.map(w => w.number))
       setSelectedWeek(maxWeek)
       setHasInitializedWeek(true)
     }
   }, [weeks, rows, hasInitializedWeek])
+
+  useEffect(() => {
+    if (!target || loading) return
+    if (target.weekNumber && target.weekNumber > 0) {
+      setSelectedWeek(target.weekNumber)
+      setHasInitializedWeek(true)
+    }
+    if (target.attemptId) {
+      const found = rows.find(r => r.id === target.attemptId)
+      if (found) void openGrading(found)
+    } else if (target.focusRetakes) {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    onTargetHandled?.()
+  }, [target, loading, rows])
 
   async function approveRetake(id: string) {
     if (!supabase) return

@@ -18,6 +18,9 @@ interface InboxItem {
   subtitle: string
   createdAt: string
   targetTab: string
+  weekNumber?: number
+  attemptId?: string
+  focusRetakes?: boolean
 }
 
 interface ArchivedItem {
@@ -27,6 +30,9 @@ interface ArchivedItem {
   title: string
   completedAt: string
   targetTab: string
+  weekNumber?: number
+  attemptId?: string
+  focusRetakes?: boolean
 }
 
 interface Stats {
@@ -38,8 +44,15 @@ interface Stats {
   attempts: number
 }
 
+export interface NavPayload {
+  weekNumber?: number
+  attemptId?: string
+  focusRetakes?: boolean
+}
+
 interface Props {
-  onNavigate?: (tab: string) => void
+  isActive?: boolean
+  onNavigate?: (tab: string, payload?: NavPayload) => void
 }
 
 function timeAgo(iso: string): string {
@@ -71,7 +84,7 @@ const KIND_META: Record<ItemKind, { label: string; icon: string; badge: string }
 
 type AnyRec = Record<string, unknown>
 
-export default function HomeTab({ onNavigate }: Props) {
+export default function HomeTab({ isActive = true, onNavigate }: Props) {
   const [stats, setStats] = useState<Stats>({
     students: 0, weeks: 0, lessons: 0, materials: 0, questions: 0, attempts: 0,
   })
@@ -82,8 +95,8 @@ export default function HomeTab({ onNavigate }: Props) {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const go = (tab: string) => {
-    if (onNavigate) onNavigate(tab)
+  const go = (tab: string, payload?: NavPayload) => {
+    if (onNavigate) onNavigate(tab, payload)
   }
 
   const load = useCallback(async (silent = false) => {
@@ -174,6 +187,8 @@ export default function HomeTab({ onNavigate }: Props) {
             subtitle: 'محاولة مُسلَّمة بانتظار مراجعتك واعتماد الدرجة',
             createdAt: String(r.submitted_at ?? ''),
             targetTab: 'grades',
+            weekNumber: act?.weekNo || undefined,
+            attemptId: String(r.id),
           })
         }
       }
@@ -193,6 +208,8 @@ export default function HomeTab({ onNavigate }: Props) {
             subtitle: r.reason ? `السبب: ${String(r.reason)}` : 'بانتظار الموافقة أو الرفض',
             createdAt: String(r.created_at ?? ''),
             targetTab: 'grades',
+            weekNumber: act?.weekNo || undefined,
+            focusRetakes: true,
           })
         }
       }
@@ -251,7 +268,7 @@ export default function HomeTab({ onNavigate }: Props) {
             title: 'رسالة جديدة في التواصل',
             subtitle: body ? (body.length > 90 ? body.slice(0, 90) + '…' : body) : 'مرفق أو رسالة جديدة بانتظار القراءة',
             createdAt: String(r.created_at ?? ''),
-            targetTab: 'messages',
+            targetTab: 'comm',
           })
         }
       }
@@ -296,6 +313,10 @@ export default function HomeTab({ onNavigate }: Props) {
 
   useEffect(() => { void load() }, [load])
 
+  useEffect(() => {
+    if (isActive) void load(true)
+  }, [isActive, load])
+
   const counts = useMemo(() => ({
     all: inbox.length,
     quizGrade: inbox.filter((i) => i.kind === 'quiz_grade').length,
@@ -318,7 +339,7 @@ export default function HomeTab({ onNavigate }: Props) {
     { n: counts.quizRetake, label: 'طلبات إعادة اختبار', icon: '🔄', tab: 'grades', alert: counts.quizRetake > 0 },
     { n: counts.asgGrade, label: 'تكاليف للتصحيح', icon: '📎', tab: 'assignments', alert: counts.asgGrade > 0 },
     { n: counts.asgRetake, label: 'طلبات إعادة تكليف', icon: '🔁', tab: 'assignments', alert: counts.asgRetake > 0 },
-    { n: counts.message, label: 'رسائل غير مقروءة', icon: '💬', tab: 'messages', alert: counts.message > 0 },
+    { n: counts.message, label: 'رسائل غير مقروءة', icon: '💬', tab: 'comm', alert: counts.message > 0 },
   ]
 
   const courseCards = [
@@ -445,7 +466,7 @@ export default function HomeTab({ onNavigate }: Props) {
                     <div className="text-sm font-semibold text-primary">{item.title}</div>
                     <div className="text-xs text-ink-muted line-clamp-1">{item.subtitle}</div>
                   </div>
-                  <button type="button" className={btnPrimary} onClick={() => go(item.targetTab)}>
+                  <button type="button" className={btnPrimary} onClick={() => go(item.targetTab, { weekNumber: item.weekNumber, attemptId: item.attemptId, focusRetakes: item.focusRetakes })}>
                     معالجة الآن ←
                   </button>
                 </div>
